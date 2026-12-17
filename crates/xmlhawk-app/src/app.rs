@@ -7,6 +7,7 @@ use crate::helpers;
 use crate::tab::EditTarget;
 use xmlhawk_core::assist::Assist;
 use xmlhawk_core::generate::{self, GenOptions};
+use xmlhawk_core::infer::{self, InferOptions, InferStyle};
 use crate::samples;
 use crate::schema_view;
 use crate::tab::{schema_issues, DocTab, Encoding, ValidationKind, ValidationState, View};
@@ -74,6 +75,18 @@ struct GenDialog {
     label: String,
 }
 
+/// Estado del diálogo «Generar esquema XSD».
+struct InferDialog {
+    /// Pestaña del documento de origen.
+    tab: u64,
+    label: String,
+    opts: InferOptions,
+    /// Guardar el XSD junto al documento y asignárselo.
+    assign: bool,
+    /// Archivo donde se guardaría (si el documento está guardado).
+    target: Option<PathBuf>,
+}
+
 enum Pending {
     CloseTab(usize),
     Exit,
@@ -93,6 +106,8 @@ pub struct XmlHawkApp {
     shortcuts_help: bool,
     /// Diálogo «Generar XML de ejemplo» abierto.
     gen_dialog: Option<GenDialog>,
+    /// Diálogo «Generar esquema XSD» abierto.
+    infer_dialog: Option<InferDialog>,
     focus_xpath: bool,
     allow_exit: bool,
     untitled: u32,
@@ -140,6 +155,7 @@ impl XmlHawkApp {
             about: false,
             shortcuts_help: false,
             gen_dialog: None,
+            infer_dialog: None,
             focus_xpath: false,
             allow_exit: false,
             untitled: 0,
@@ -700,6 +716,140 @@ impl XmlHawkApp {
         }
     }
 
+    /// Abre el diálogo para inferir un esquema XSD del documento activo.
+    fn open_infer_dialog(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let id = tab.id;
+        if tab.is_xsd() {
+            self.msg(Level::Warn, l("Este documento ya es un esquema XSD.", "This document is already an XSD schema."), Some(id), None);
+            return;
+        }
+        let Some(doc) = tab.current_doc() else {
+            self.msg(Level::Warn, l("Corrige primero los errores de formato del documento.", "Fix the document's well-formedness errors first."), Some(id), None);
+            return;
+        };
+        if doc.root_element().is_none() {
+            self.msg(Level::Warn, l("El documento no tiene elemento raíz.", "The document has no root element."), Some(id), None);
+            return;
+        }
+        // Primer nombre libre junto al documento: datos.xsd, datos-2.xsd…
+        let target = tab.path.as_ref().and_then(|p| {
+            let dir = p.parent()?;
+            let stem = p.file_stem()?.to_string_lossy().into_owned();
+            (1..100)
+                .map(|n| if n == 1 { dir.join(format!("{stem}.xsd")) } else { dir.join(format!("{stem}-{n}.xsd")) })
+                .find(|c| !c.exists())
+        });
+        let opts = InferOptions { source_name: Some(tab.title.clone()), ..Default::default() };
+        self.infer_dialog = Some(InferDialog { tab: id, label: tab.title.clone(), opts, assign: target.is_some(), target });
+    }
+
+    fn infer_dialog_ui(&mut self, ctx: &egui::Context) {
+        let Some(dlg) = self.infer_dialog.as_mut() else { return };
+        let mut run = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::unique("generar-xsd")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading(l("Generar esquema XSD", "Generate XSD schema"));
+            ui.label(RichText::new(tr!("A partir de {}", "From {}", dlg.label)).color(c().muted));
+            ui.add_space(8.0);
+            ui.label(RichText::new(l("Organización de los tipos", "Type layout")).font(semibold(14.0)));
+            ui.radio_value(&mut dlg.opts.style, InferStyle::Nested, l("Tipos anónimos anidados en cada elemento", "Anonymous types nested in each element"))
+                .on_hover_text(l("Un solo elemento global; cada hijo se describe dentro de su padre.", "A single global element; each child is described inside its parent."));
+            ui.radio_value(&mut dlg.opts.style, InferStyle::GlobalTypes, l("Un tipo complejo con nombre por elemento", "One named complex type per element"))
+                .on_hover_text(l("Los elementos con el mismo nombre comparten tipo, aunque estén en sitios distintos.", "Elements with the same name share a type, wherever they appear."));
+            ui.add_space(6.0);
+            ui.label(RichText::new(l("Contenido", "Content")).font(semibold(14.0)));
+            ui.checkbox(&mut dlg.opts.detect_types, l("Detectar tipos de datos (número, fecha, lógico…)", "Detect data types (number, date, boolean…)"));
+            ui.add_enabled(dlg.opts.detect_types, egui::Checkbox::new(&mut dlg.opts.enumerations, l("Enumeraciones para listas cortas de valores repetidos", "Enumerations for short lists of repeated values")));
+            ui.checkbox(&mut dlg.opts.unbounded, l("Los elementos repetidos admiten cualquier número", "Repeated elements allow any number"))
+                .on_hover_text(l("Si se desmarca, el máximo es el número de veces que aparecen.", "If unchecked, the maximum is the number of times they appear."));
+            ui.add_space(6.0);
+            match &dlg.target {
+                Some(p) => {
+                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    ui.checkbox(&mut dlg.assign, tr!("Guardar como {} junto al documento y asignarlo", "Save as {} next to the document and assign it", name));
+                }
+                None => {
+                    ui.add_enabled(false, egui::Checkbox::new(&mut false, l("Guardar junto al documento y asignarlo", "Save next to the document and assign it")))
+                        .on_disabled_hover_text(l("Guarda primero el documento.", "Save the document first."));
+                }
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.add(theme::primary_button(with_icon(icon::SCHEMA, l("Generar", "Generate")))).clicked() {
+                    run = true;
+                }
+                if ui.button(l("Cancelar", "Cancel")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if cancel || modal.should_close() {
+            self.infer_dialog = None;
+            return;
+        }
+        if !run {
+            return;
+        }
+        let Some(dlg) = self.infer_dialog.take() else { return };
+        let Some(src) = self.tabs.iter().position(|t| t.id == dlg.tab) else { return };
+        let Some(doc) = self.tabs[src].current_doc() else { return };
+        let xsd = match infer::infer_schema(&[doc], &dlg.opts) {
+            Ok(x) => x,
+            Err(e) => {
+                self.msg(Level::Error, e, Some(dlg.tab), None);
+                return;
+            }
+        };
+        let stem = Path::new(&dlg.label).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "esquema".into());
+        let target = dlg.target.filter(|_| dlg.assign);
+        let id = self.new_id();
+        let title = match &target {
+            Some(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            // Sin guardar: un nombre que no se confunda con un archivo existente.
+            None => tr!("{}-generado.xsd", "{}-generated.xsd", stem),
+        };
+        let mut t = DocTab::new(id, title.clone(), xsd, target.clone(), Encoding::Utf8 { bom: false });
+        t.view = View::Schema;
+        let mut saved = false;
+        if target.is_some() {
+            match t.save() {
+                Ok(()) => saved = true,
+                Err(e) => {
+                    self.msg(Level::Error, tr!("No se pudo guardar {title}: {e}", "Could not save {title}: {e}"), Some(id), None);
+                    t.path = None;
+                }
+            }
+        }
+        if !saved {
+            t.dirty = true;
+        }
+        let text = if saved {
+            tr!("Generado {} a partir de {} y asignado al documento.", "Generated {} from {} and assigned it to the document.", title, dlg.label)
+        } else {
+            tr!(
+                "Generado {} a partir de {}. Guárdalo y usa «Asignar esquema…» para validar con él.",
+                "Generated {} from {}. Save it and use “Assign schema…” to validate with it.",
+                title,
+                dlg.label
+            )
+        };
+        self.msg(Level::Ok, text, Some(id), None);
+        if let (true, Some(p)) = (saved, &target) {
+            self.remember(p);
+            // Asignar el esquema al documento de origen y validarlo.
+            let tab = &mut self.tabs[src];
+            if let Some(doc) = tab.current_doc() {
+                let patches = schemas::assign_patches(doc, &title);
+                tab.apply_patches(patches);
+            }
+            self.active = src;
+            self.validate_active();
+        }
+        self.add_tab(t);
+    }
+
     /// Elige un XSD y lo indica en el documento (xsi:noNamespaceSchemaLocation o xsi:schemaLocation).
     fn assign_schema(&mut self) {
         let Some(tab) = self.tabs.get(self.active) else { return };
@@ -1016,6 +1166,15 @@ impl XmlHawkApp {
                 {
                     ui.close();
                     self.open_generate_dialog();
+                }
+                let can_infer = self.tabs.get(self.active).is_some_and(|t| !t.is_xsd() && t.current_doc().is_some());
+                if ui
+                    .add_enabled(can_infer, egui::Button::new(l("Generar esquema XSD…", "Generate XSD schema…")))
+                    .on_disabled_hover_text(l("Abre un XML bien formado.", "Open a well-formed XML document."))
+                    .clicked()
+                {
+                    ui.close();
+                    self.open_infer_dialog();
                 }
                 if ui.button(l("Abrir el esquema asignado", "Open assigned schema")).clicked() {
                     self.open_assigned_schema();
@@ -1654,6 +1813,7 @@ impl XmlHawkApp {
             }
         }
         self.generate_dialog_ui(ctx);
+        self.infer_dialog_ui(ctx);
         if self.shortcuts_help {
             let r = egui::Modal::new(egui::Id::unique("atajos")).show(ctx, |ui| {
                 ui.set_width(380.0);

@@ -14,6 +14,8 @@ use crate::xsd::*;
 
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 const XSI_NS: &str = "http://www.w3.org/2001/XMLSchema-instance";
+/// Espacio de nombres de los elementos inventados para los comodines `xs:any`.
+const EXAMPLE_NS: &str = "urn:xmlhawk:example";
 
 /// Opciones de generación.
 #[derive(Clone, Debug)]
@@ -130,7 +132,8 @@ impl<'a> Gen<'a> {
             .as_ref()
             .filter(|r| !r.builtin)
             .map(|r| format!("t:{}", r.local))
-            .unwrap_or_else(|| format!("e:{}", d.name));
+            // Tipos anónimos: cada declaración es distinta aunque se llame igual.
+            .unwrap_or_else(|| format!("e:{}:{:?}", d.name, d.node));
         match self.assist.content_model(&d) {
             Some(model) => {
                 let recursive = self.stack.contains(&key);
@@ -188,9 +191,42 @@ impl<'a> Gen<'a> {
                         self.particle(&c, out, depth, i, false);
                     }
                 }
+                // Los comodines obligatorios necesitan algún elemento.
+                Particle::Any { wildcard, .. } if min > 0 => {
+                    if let Some(n) = self.any_element(wildcard, i, depth) {
+                        out.push(n);
+                    }
+                }
                 Particle::Any { .. } => {}
             }
         }
+    }
+
+    /// Elemento de ejemplo para un comodín `xs:any`: una declaración global que
+    /// encaje o, si no es estricto, un elemento vacío en un espacio admitido.
+    fn any_element(&mut self, wildcard: &Wildcard, idx: usize, depth: usize) -> Option<GenNode> {
+        let schema = self.schema;
+        if let Some(decl) = schema.elements.iter().find(|e| wildcard.allows(e.ns.as_deref())) {
+            if depth < self.opts.max_depth {
+                return Some(self.element(decl, idx, depth));
+            }
+        }
+        if wildcard.process == Process::Strict {
+            return None;
+        }
+        let tns = wildcard.target_ns.clone();
+        let ns = if wildcard.allows(Some(EXAMPLE_NS)) {
+            Some(EXAMPLE_NS.to_string())
+        } else if let Some(uri) = wildcard.namespace.split_whitespace().find(|t| !t.starts_with("##")) {
+            Some(uri.to_string())
+        } else if wildcard.allows(None) {
+            None
+        } else if tns.is_some() && wildcard.allows(tns.as_deref()) {
+            tns
+        } else {
+            return None;
+        };
+        Some(GenNode { ns, local: "extension".to_string(), attrs: Vec::new(), text: None, children: Vec::new() })
     }
 
     fn sample(&mut self, info: &ValueInfo, name: &str, idx: usize) -> String {

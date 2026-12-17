@@ -95,6 +95,19 @@ not signed (*More info → Run anyway*).
   options so the sample shows variety; recursive types are cut off.
 - The new document opens linked to its schema and is validated right away.
 
+**XSD schema generation**
+- *XML → Generate XSD schema…* infers a schema from the open document: which
+  children each element has and in what order (a sequence, or a repeatable
+  choice when the order varies), which are required or repeated, attributes
+  (required when always present), mixed content and other namespaces
+  (`xs:any`).
+- Detects data types (boolean, integer, decimal, date, time, date-time, URI)
+  and turns short lists of repeated values into **enumerations**. Codes with
+  leading zeros or long digit strings (an ISBN) stay as text.
+- Two layouts: anonymous types nested in each element, or one named complex type
+  per element. If the document is saved, the schema can be saved next to it and
+  assigned in one step, and the document is validated against it.
+
 **Text view**
 - Syntax highlighting, line numbers and the error marked at its position.
 - In sync with the other views: selecting a node jumps to its tag.
@@ -125,7 +138,7 @@ not signed (*More info → Run anyway*).
 3. XSLT and XQuery (xee for XSLT 3.0 once it matures; Saxon as an optional
    external engine).
 4. Find and replace, document comparison, virtualized grid view for very large files.
-5. Generate an XSD schema from an XML document.
+5. Infer a schema from several documents at once.
 
 ## Building
 
@@ -178,8 +191,8 @@ a Windows runner and publishes the release with the notes in
 ```
 crates/
   xmlhawk-core/   document model with positions, edits as patches, pretty-print,
-                  XPath, XSD schema model, validation, entry helpers and
-                  sample generation (no UI)
+                  XPath, XSD schema model, validation, entry helpers,
+                  sample generation and schema inference (no UI)
   xmlhawk-app/    desktop application (egui/eframe)
 samples/          samples bundled with the program (an XML catalog and its XSD)
 ```

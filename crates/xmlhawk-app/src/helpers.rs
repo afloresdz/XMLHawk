@@ -70,8 +70,8 @@ pub fn show(ui: &mut egui::Ui, tab: &DocTab, assist: Option<&Assist>) -> Option<
             Some(e) => ui.label(RichText::new(format!("⚠ {e}")).color(c().warn)),
             None => ui.label(
                 RichText::new(l(
-                    "Sin esquema. Usa XML → Asignar esquema… para tener sugerencias.",
-                    "No schema. Use XML → Assign schema… to get suggestions.",
+                    "Sin esquema. Usa XML → Asignar esquema… (o Generar esquema XSD…) para tener sugerencias.",
+                    "No schema. Use XML → Assign schema… (or Generate XSD schema…) to get suggestions.",
                 ))
                 .color(c().muted),
             ),

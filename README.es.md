@@ -97,6 +97,21 @@ archivo no está firmado (*Más información → Ejecutar de todas formas*).
   tipos recursivos se cortan.
 - El documento nuevo se abre enlazado a su esquema y se valida al momento.
 
+**Generar un esquema XSD**
+- *XML → Generar esquema XSD…* deduce un esquema a partir del documento abierto:
+  qué hijos tiene cada elemento y en qué orden (secuencia, o elección repetible
+  si el orden varía), cuáles son obligatorios o se repiten, los atributos
+  (obligatorios si aparecen siempre), el contenido mixto y los elementos de
+  otros espacios de nombres (`xs:any`).
+- Detecta tipos de datos (lógico, entero, decimal, fecha, hora, fecha y hora,
+  URI) y convierte en **enumeración** las listas cortas de valores repetidos.
+  Los códigos con ceros a la izquierda o muchas cifras (un ISBN) quedan como
+  texto.
+- Dos organizaciones: tipos anónimos anidados en cada elemento, o un tipo
+  complejo con nombre por elemento. Si el documento está guardado, el esquema
+  se puede guardar a su lado y asignárselo en un solo paso, y el documento se
+  valida con él.
+
 **Vista de texto**
 - Resaltado de sintaxis, números de línea y marca del error en su posición.
 - Sincronizada con las demás vistas: al seleccionar un nodo se salta a su etiqueta.
@@ -127,7 +142,7 @@ archivo no está firmado (*Más información → Ejecutar de todas formas*).
 3. XSLT y XQuery (xee para XSLT 3.0 cuando madure; Saxon como motor externo opcional).
 4. Buscar y reemplazar, comparar documentos, vista de cuadrícula virtualizada
    para archivos muy grandes.
-5. Generar un esquema XSD a partir de un documento XML.
+5. Inferir un esquema a partir de varios documentos a la vez.
 
 ## Compilar
 
@@ -181,7 +196,8 @@ versión con las notas de `docs/releases/<etiqueta>.md`.
 crates/
   xmlhawk-core/   modelo del documento con posiciones, ediciones como parches,
                formateo, XPath, modelo de esquemas XSD, validación, ayudantes
-               de entrada y generación de ejemplos (sin interfaz)
+               de entrada, generación de ejemplos e inferencia de esquemas
+               (sin interfaz)
   xmlhawk-app/    aplicación de escritorio (egui/eframe)
 samples/       ejemplos incluidos en el programa (catálogo XML y su XSD)
 ```
