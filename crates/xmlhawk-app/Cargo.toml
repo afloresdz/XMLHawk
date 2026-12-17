@@ -14,7 +14,6 @@ xmlhawk-core = { path = "../xmlhawk-core", features = ["serde"] }
 sys-locale = "0.3"
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wgpu", "wayland", "x11", "persistence"] }
 egui = { version = "0.38.1", features = ["monochrome_emoji_fonts"] }
-egui_extras = "0.38.1"
 rfd = "0.18.0"
 serde = { version = "1", features = ["derive"] }
 
