@@ -6,6 +6,7 @@ use crate::grid_view::{self, GridAction};
 use crate::helpers;
 use crate::tab::EditTarget;
 use xmlhawk_core::assist::Assist;
+use xmlhawk_core::generate::{self, GenOptions};
 use crate::samples;
 use crate::schema_view;
 use crate::tab::{schema_issues, DocTab, Encoding, ValidationKind, ValidationState, View};
@@ -64,6 +65,15 @@ impl Default for Settings {
     }
 }
 
+/// Estado del diálogo «Generar XML de ejemplo».
+struct GenDialog {
+    schema: Arc<xmlhawk_core::xsd::Schema>,
+    roots: Vec<String>,
+    opts: GenOptions,
+    /// Esquema del que se genera (para mostrar).
+    label: String,
+}
+
 enum Pending {
     CloseTab(usize),
     Exit,
@@ -81,6 +91,8 @@ pub struct XmlHawkApp {
     pending: Option<Pending>,
     about: bool,
     shortcuts_help: bool,
+    /// Diálogo «Generar XML de ejemplo» abierto.
+    gen_dialog: Option<GenDialog>,
     focus_xpath: bool,
     allow_exit: bool,
     untitled: u32,
@@ -127,6 +139,7 @@ impl XmlHawkApp {
             pending: None,
             about: false,
             shortcuts_help: false,
+            gen_dialog: None,
             focus_xpath: false,
             allow_exit: false,
             untitled: 0,
@@ -547,6 +560,146 @@ impl XmlHawkApp {
         t.validation = Some(state);
     }
 
+    /// Abre el diálogo de generación con el esquema del documento activo
+    /// (el propio XSD con sus inclusiones, o el esquema asignado a un XML).
+    fn open_generate_dialog(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let id = tab.id;
+        let base = match &tab.path {
+            Some(p) => Some(Source::File(p.clone())),
+            None => samples::get(&tab.title).map(|_| Source::Sample(tab.title.clone())),
+        };
+        // Ubicación absoluta (o de ejemplo), para que el documento nuevo la encuentre aunque no esté guardado.
+        let location_of = |s: &Source| match s {
+            Source::File(p) => {
+                let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+                let txt = p.to_string_lossy().replace('\\', "/");
+                txt.strip_prefix("//?/").map(str::to_string).unwrap_or(txt)
+            }
+            Source::Sample(n) => n.clone(),
+        };
+        let (schema, location, label, preferred_root) = if let Some(st) = &tab.schema {
+            let main = st.schema.clone();
+            let mut roots = Vec::new();
+            for inc in &main.includes {
+                let Some(loc) = &inc.location else { continue };
+                if let Ok(s) = schemas::resolve_location(base.as_ref(), loc) {
+                    let cham = if inc.kind == xmlhawk_core::xsd::IncludeKind::Import { None } else { main.target_ns.clone() };
+                    roots.push((s, cham));
+                }
+            }
+            let mut all = main.clone();
+            if !roots.is_empty() {
+                let tabs = &self.tabs;
+                let opener = |p: &Path| tabs.iter().find(|t| t.path.as_deref() == Some(p)).map(|t| t.source.clone());
+                if let Ok(l) = schemas::load(roots, &opener) {
+                    all.merge(l.schema);
+                }
+            }
+            let shown = st.showing.and_then(|(c, i)| {
+                (c == crate::tab::Component::Element).then(|| main.elements.get(i).map(|e| e.name.clone())).flatten()
+            });
+            (Arc::new(all), base.as_ref().map(location_of), tab.title.clone(), shown)
+        } else if let (Some(schema), Some(doc)) = (tab.assist_schema.clone(), tab.doc.as_ref()) {
+            let loc = schemas::schema_locations(doc)
+                .first()
+                .and_then(|l| schemas::resolve_location(base.as_ref(), l).ok())
+                .map(|s| location_of(&s));
+            let root = doc.root_element().map(|r| doc.node(r).name.local.clone());
+            let label = loc.clone().unwrap_or_default();
+            (schema, loc, label, root)
+        } else {
+            self.msg(
+                Level::Warn,
+                l(
+                    "Para generar un XML de ejemplo abre un XSD o un XML con esquema asignado.",
+                    "To generate a sample XML, open an XSD or an XML document with an assigned schema.",
+                ),
+                Some(id),
+                None,
+            );
+            return;
+        };
+        let roots = generate::root_candidates(&schema);
+        if roots.is_empty() {
+            self.msg(
+                Level::Warn,
+                l("El esquema no declara ningún elemento global.", "The schema declares no global elements."),
+                Some(id),
+                None,
+            );
+            return;
+        }
+        let root = preferred_root.filter(|r| roots.contains(r)).unwrap_or_else(|| roots[0].clone());
+        let opts = GenOptions { root: Some(root), schema_location: location, ..Default::default() };
+        self.gen_dialog = Some(GenDialog { schema, roots, opts, label });
+    }
+
+    fn generate_dialog_ui(&mut self, ctx: &egui::Context) {
+        let Some(dlg) = self.gen_dialog.as_mut() else { return };
+        let mut run = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::unique("generar-xml")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.heading(l("Generar XML de ejemplo", "Generate sample XML"));
+            ui.label(RichText::new(tr!("A partir de {}", "From {}", dlg.label)).color(c().muted));
+            ui.add_space(8.0);
+            egui::Grid::new("opciones-generar").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                ui.label(l("Elemento raíz", "Root element"));
+                let current = dlg.opts.root.clone().unwrap_or_default();
+                egui::ComboBox::from_id_salt("raiz-generar").selected_text(&current).width(220.0).show_ui(ui, |ui| {
+                    for r in &dlg.roots {
+                        if ui.selectable_label(current == *r, r).clicked() {
+                            dlg.opts.root = Some(r.clone());
+                        }
+                    }
+                });
+                ui.end_row();
+                ui.label(l("Repeticiones", "Repetitions"));
+                ui.add(egui::DragValue::new(&mut dlg.opts.repeat).range(1..=5))
+                    .on_hover_text(l("Copias de los elementos que se pueden repetir.", "Copies of repeatable elements."));
+                ui.end_row();
+            });
+            ui.add_space(4.0);
+            ui.checkbox(&mut dlg.opts.optional_elements, l("Incluir elementos opcionales", "Include optional elements"));
+            ui.checkbox(&mut dlg.opts.optional_attributes, l("Incluir atributos opcionales", "Include optional attributes"));
+            ui.checkbox(&mut dlg.opts.sample_values, l("Rellenar los textos con datos de ejemplo", "Fill text with sample data"));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.add(theme::primary_button(with_icon(icon::FILE_CODE, l("Generar", "Generate")))).clicked() {
+                    run = true;
+                }
+                if ui.button(l("Cancelar", "Cancel")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if cancel || modal.should_close() {
+            self.gen_dialog = None;
+            return;
+        }
+        if !run {
+            return;
+        }
+        let Some(dlg) = self.gen_dialog.take() else { return };
+        match generate::generate(&dlg.schema, &dlg.opts) {
+            Ok(xml) => {
+                let root = dlg.opts.root.clone().unwrap_or_else(|| "documento".into());
+                let title = tr!("{}-ejemplo.xml", "{}-sample.xml", root);
+                let id = self.new_id();
+                let mut t = DocTab::new(id, title.clone(), xml, None, Encoding::Utf8 { bom: false });
+                t.view = View::Grid;
+                t.dirty = true;
+                self.add_tab(t);
+                self.msg(Level::Ok, tr!("Generado {} a partir de {}.", "Generated {} from {}.", title, dlg.label), Some(id), None);
+                if dlg.opts.schema_location.is_some() {
+                    self.validate_active();
+                }
+            }
+            Err(e) => self.msg(Level::Error, e, None, None),
+        }
+    }
+
     /// Elige un XSD y lo indica en el documento (xsi:noNamespaceSchemaLocation o xsi:schemaLocation).
     fn assign_schema(&mut self) {
         let Some(tab) = self.tabs.get(self.active) else { return };
@@ -852,6 +1005,18 @@ impl XmlHawkApp {
                     self.pretty_print();
                     ui.close();
                 }
+                let can_generate = self.tabs.get(self.active).is_some_and(|t| t.is_xsd() || t.assist_schema.is_some());
+                if ui
+                    .add_enabled(can_generate, egui::Button::new(l("Generar XML de ejemplo…", "Generate sample XML…")))
+                    .on_disabled_hover_text(l(
+                        "Abre un XSD o un XML con esquema asignado.",
+                        "Open an XSD or an XML document with an assigned schema.",
+                    ))
+                    .clicked()
+                {
+                    ui.close();
+                    self.open_generate_dialog();
+                }
                 if ui.button(l("Abrir el esquema asignado", "Open assigned schema")).clicked() {
                     self.open_assigned_schema();
                     ui.close();
@@ -1045,7 +1210,13 @@ impl XmlHawkApp {
                 self.apply_grid_actions(ui.ctx(), actions);
             }
             View::Schema => {
-                if let Some(n) = schema_view::show(ui, &mut self.tabs[active]) {
+                let jump = schema_view::show(ui, &mut self.tabs[active]);
+                let wants_generate =
+                    self.tabs[active].schema.as_mut().map(|s| std::mem::take(&mut s.generate_requested)).unwrap_or(false);
+                if wants_generate {
+                    self.open_generate_dialog();
+                }
+                if let Some(n) = jump {
                     let t = &mut self.tabs[active];
                     t.select(n, true);
                     t.view = View::Text;
@@ -1482,6 +1653,7 @@ impl XmlHawkApp {
                 self.about = false;
             }
         }
+        self.generate_dialog_ui(ctx);
         if self.shortcuts_help {
             let r = egui::Modal::new(egui::Id::unique("atajos")).show(ctx, |ui| {
                 ui.set_width(380.0);
@@ -1726,7 +1898,8 @@ impl eframe::App for XmlHawkApp {
                 .min_size(90.0)
                 .show(ui, |ui| self.bottom_panel(ui));
         }
-        if self.settings.show_helpers && !self.tabs.is_empty() {
+        let helpers_useful = self.tabs.get(self.active).is_some_and(|t| !t.is_xsd());
+        if self.settings.show_helpers && helpers_useful {
             egui::Panel::right("ayudantes")
                 .resizable(true)
                 .default_size(250.0)

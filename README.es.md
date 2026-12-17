@@ -79,6 +79,17 @@ documentos como tablas anidadas y explorar esquemas XSD como diagramas.
 - **Sangría automática** al pulsar Intro en la vista de texto.
 - El esquema se carga nada más abrir el documento.
 
+**Generar XML de ejemplo**
+- *XML → Generar XML de ejemplo…* (o el botón de la vista de esquema) crea un
+  documento **válido según el esquema**: se elige el elemento raíz, si incluir
+  los elementos y atributos opcionales, cuántas copias poner de los elementos
+  repetibles y si rellenar los textos con datos de ejemplo.
+- Los valores respetan cada tipo: enumeraciones, rangos numéricos, longitudes,
+  dígitos, fechas y **patrones** (p. ej. `97[89][0-9]{10}` para un ISBN). En
+  las elecciones se alternan opciones para que el ejemplo sea variado, y los
+  tipos recursivos se cortan.
+- El documento nuevo se abre enlazado a su esquema y se valida al momento.
+
 **Vista de texto**
 - Resaltado de sintaxis, números de línea y marca del error en su posición.
 - Sincronizada con las demás vistas: al seleccionar un nodo se salta a su etiqueta.
@@ -109,7 +120,7 @@ documentos como tablas anidadas y explorar esquemas XSD como diagramas.
 3. XSLT y XQuery (xee para XSLT 3.0 cuando madure; Saxon como motor externo opcional).
 4. Buscar y reemplazar, comparar documentos, vista de cuadrícula virtualizada
    para archivos muy grandes.
-5. Generar un XML de ejemplo a partir de un esquema.
+5. Generar un esquema XSD a partir de un documento XML.
 
 ## Compilar
 
@@ -154,8 +165,8 @@ xmlhawk.exe
 ```
 crates/
   xmlhawk-core/   modelo del documento con posiciones, ediciones como parches,
-               formateo, XPath, modelo de esquemas XSD, validación y ayudantes
-               de entrada (sin interfaz)
+               formateo, XPath, modelo de esquemas XSD, validación, ayudantes
+               de entrada y generación de ejemplos (sin interfaz)
   xmlhawk-app/    aplicación de escritorio (egui/eframe)
 samples/       ejemplos incluidos en el programa (catálogo XML y su XSD)
 ```

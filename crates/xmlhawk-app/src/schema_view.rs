@@ -9,7 +9,7 @@
 use xmlhawk_core::i18n::l;
 use xmlhawk_core::tr;
 use crate::tab::{Component, DocTab, SchemaState};
-use crate::theme::*;
+use crate::theme::{with_icon, *};
 use eframe::egui::{self, pos2, vec2, Color32, FontId, Galley, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use xmlhawk_core::doc::NodeId;
 use xmlhawk_core::xsd::{CompositorKind, DKind, DNode, Schema, SimpleType, SimpleVariety, Use};
@@ -256,6 +256,23 @@ fn toolbar(ui: &mut egui::Ui, st: &mut SchemaState, acts: &mut Vec<Act>) {
         };
         ui.label(RichText::new(title.unwrap_or_else(|| l("Elige un componente", "Choose a component").into())).strong().size(15.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add(crate::theme::primary_button(with_icon(icon::FILE_CODE, l("Generar XML de ejemplo", "Generate sample XML"))))
+                .on_hover_text(l("Crear un documento XML de ejemplo válido según este esquema", "Create a sample XML document that is valid for this schema"))
+                .clicked()
+            {
+                st.generate_requested = true;
+            }
+        });
+    });
+    // Segunda fila: opciones de la vista y zoom.
+    ui.horizontal(|ui| {
+        if st.root.is_some() && ui.button(l("Expandir todo", "Expand all")).clicked() {
+            acts.push(Act::ExpandAll(Vec::new()));
+        }
+        ui.checkbox(&mut st.show_types, l("Tipos", "Types"));
+        ui.checkbox(&mut st.show_docs, l("Documentación", "Documentation"));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button(icon::ZOOM_IN).on_hover_text(l("Acercar (Ctrl + rueda)", "Zoom in (Ctrl + wheel)")).clicked() {
                 st.zoom = (st.zoom * 1.15).min(3.0);
             }
@@ -264,13 +281,6 @@ fn toolbar(ui: &mut egui::Ui, st: &mut SchemaState, acts: &mut Vec<Act>) {
             }
             if ui.button(icon::ZOOM_OUT).on_hover_text(l("Alejar (Ctrl + rueda)", "Zoom out (Ctrl + wheel)")).clicked() {
                 st.zoom = (st.zoom / 1.15).max(0.3);
-            }
-            ui.separator();
-            ui.checkbox(&mut st.show_docs, l("Documentación", "Documentation"));
-            ui.checkbox(&mut st.show_types, l("Tipos", "Types"));
-            ui.separator();
-            if st.root.is_some() && ui.button(l("Expandir todo", "Expand all")).clicked() {
-                acts.push(Act::ExpandAll(Vec::new()));
             }
         });
     });

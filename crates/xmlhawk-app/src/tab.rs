@@ -143,6 +143,8 @@ pub struct SchemaState {
     pub zoom: f32,
     pub show_types: bool,
     pub show_docs: bool,
+    /// Se pulsó «Generar XML de ejemplo» en la vista de esquema.
+    pub generate_requested: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -372,6 +374,7 @@ impl DocTab {
                     zoom: 1.0,
                     show_types: true,
                     show_docs: true,
+                    generate_requested: false,
                 };
                 if let Some(prev) = prev {
                     st.zoom = prev.zoom;

@@ -332,7 +332,8 @@ fn style_for(style: &mut egui::Style, p: &Palette) {
     w.inactive.bg_fill = p.button_bg;
     w.inactive.weak_bg_fill = p.button_bg;
     w.inactive.fg_stroke = Stroke::new(1.0, p.text);
-    w.inactive.bg_stroke = Stroke::NONE;
+    // Borde discreto: hace visibles las casillas sin marcar y separa los botones.
+    w.inactive.bg_stroke = Stroke::new(1.0, p.border_subtle);
     w.inactive.corner_radius = r;
     w.hovered.bg_fill = p.button_hover;
     w.hovered.weak_bg_fill = p.button_hover;

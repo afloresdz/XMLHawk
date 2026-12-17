@@ -50,6 +50,10 @@ pub struct ValueInfo {
     /// Facetas del tipo, de la más concreta a la más general.
     pub facets: Vec<(String, String)>,
     pub type_label: Option<String>,
+    /// Tipo predefinido del que deriva (p. ej. `decimal`, `date`).
+    pub builtin: Option<String>,
+    /// Es una lista de valores separados por espacios.
+    pub list: bool,
 }
 
 enum SRef<'a> {
@@ -120,7 +124,7 @@ impl<'a> Assist<'a> {
     }
 
     /// Modelo de contenido del tipo de un elemento (si admite elementos hijos).
-    fn content_model(&self, decl: &ElementDecl) -> Option<Particle> {
+    pub fn content_model(&self, decl: &ElementDecl) -> Option<Particle> {
         let ct = self.schema.complex_type_of(decl)?;
         if ct.simple_content {
             return None;
@@ -274,7 +278,7 @@ impl<'a> Assist<'a> {
         for a in self.schema.effective_attributes(ct, 0) {
             let local = a.reference.as_ref().map(|r| r.local.clone()).unwrap_or_else(|| a.name.clone());
             let idx = present.iter().position(|(ns, l)| *l == local && *ns == a.ns.as_deref());
-            let info = self.attr_values(&a);
+            let info = self.attribute_info(&a);
             out.push(AttrSuggestion {
                 name: a.name.clone(),
                 local,
@@ -292,7 +296,8 @@ impl<'a> Assist<'a> {
         out
     }
 
-    fn attr_values(&self, a: &AttributeDecl) -> ValueInfo {
+    /// Valores admitidos por un atributo declarado.
+    pub fn attribute_info(&self, a: &AttributeDecl) -> ValueInfo {
         match (&a.inline, &a.type_ref) {
             (Some(s), _) => self.value_info(SRef::User(s), None),
             (None, Some(r)) => match self.sref(r) {
@@ -310,7 +315,7 @@ impl<'a> Assist<'a> {
             .effective_attributes(ct, 0)
             .iter()
             .find(|a| a.reference.as_ref().map(|r| r.local.as_str()).unwrap_or(&a.name) == local && a.ns.as_deref() == ns)
-            .map(|a| self.attr_values(a))
+            .map(|a| self.attribute_info(a))
             .unwrap_or_default()
     }
 
@@ -373,6 +378,9 @@ impl<'a> Assist<'a> {
                 if info.type_label.is_none() {
                     info.type_label = Some(format!("xs:{b}"));
                 }
+                if info.builtin.is_none() {
+                    info.builtin = Some(b.to_string());
+                }
                 if b == "boolean" && info.values.is_empty() {
                     info.values = vec!["true".into(), "false".into()];
                 }
@@ -407,6 +415,10 @@ impl<'a> Assist<'a> {
                         for m in members {
                             let mut sub = ValueInfo::default();
                             self.collect_values(m, &mut sub, depth + 1);
+                            if info.builtin.is_none() {
+                                info.builtin = sub.builtin.clone();
+                                info.facets.extend(sub.facets.clone());
+                            }
                             for v in sub.values {
                                 if !info.values.contains(&v) {
                                     info.values.push(v);
@@ -414,7 +426,20 @@ impl<'a> Assist<'a> {
                             }
                         }
                     }
-                    SimpleVariety::List => {}
+                    SimpleVariety::List => {
+                        info.list = true;
+                        let item = u.inline.first().map(SRef::User).or_else(|| u.base.first().and_then(|b| self.sref(b)));
+                        if let Some(it) = item {
+                            let mut sub = ValueInfo::default();
+                            self.collect_values(it, &mut sub, depth + 1);
+                            if info.builtin.is_none() {
+                                info.builtin = sub.builtin;
+                            }
+                            if info.values.is_empty() {
+                                info.values = sub.values;
+                            }
+                        }
+                    }
                 }
             }
         }

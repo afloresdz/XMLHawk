@@ -78,6 +78,16 @@ tables and explore XSD schemas as diagrams.
 - **Automatic indentation** when pressing Enter in the text view.
 - The schema is loaded as soon as the document is opened.
 
+**Sample XML generation**
+- *XML → Generate sample XML…* (or the button in the schema view) creates a
+  document that is **valid for the schema**: choose the root element, whether
+  to include optional elements and attributes, how many copies of repeatable
+  elements, and whether to fill text with sample data.
+- Values follow each type: enumerations, numeric ranges, lengths, digits, dates
+  and **patterns** (e.g. `97[89][0-9]{10}` for an ISBN). Choices alternate
+  options so the sample shows variety; recursive types are cut off.
+- The new document opens linked to its schema and is validated right away.
+
 **Text view**
 - Syntax highlighting, line numbers and the error marked at its position.
 - In sync with the other views: selecting a node jumps to its tag.
@@ -108,7 +118,7 @@ tables and explore XSD schemas as diagrams.
 3. XSLT and XQuery (xee for XSLT 3.0 once it matures; Saxon as an optional
    external engine).
 4. Find and replace, document comparison, virtualized grid view for very large files.
-5. Generate a sample XML document from a schema.
+5. Generate an XSD schema from an XML document.
 
 ## Building
 
@@ -152,7 +162,8 @@ xmlhawk.exe
 ```
 crates/
   xmlhawk-core/   document model with positions, edits as patches, pretty-print,
-                  XPath, XSD schema model, validation and entry helpers (no UI)
+                  XPath, XSD schema model, validation, entry helpers and
+                  sample generation (no UI)
   xmlhawk-app/    desktop application (egui/eframe)
 samples/          samples bundled with the program (an XML catalog and its XSD)
 ```
