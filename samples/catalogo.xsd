@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified">
   <xs:annotation>
-    <xs:documentation>Esquema de ejemplo para Nodo: catálogo de una librería.</xs:documentation>
+    <xs:documentation>Esquema de ejemplo para XMLHawk: catálogo de una librería.</xs:documentation>
   </xs:annotation>
 
   <xs:element name="catalogo">

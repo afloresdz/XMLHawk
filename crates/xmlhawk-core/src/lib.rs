@@ -1,4 +1,4 @@
-//! Núcleo de Nodo, un editor XML gráfico.
+//! Núcleo de XMLHawk, un editor XML gráfico.
 //!
 //! - [`doc`]: modelo del documento con la posición de cada nodo en el texto.
 //! - [`edit`]: ediciones expresadas como parches sobre el texto.

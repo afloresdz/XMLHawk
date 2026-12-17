@@ -1,6 +1,6 @@
 [package]
-name = "nodo-core"
-description = "Núcleo de Nodo: modelo de documento XML con posiciones, XPath y modelo de esquemas XSD"
+name = "xmlhawk-core"
+description = "Núcleo de XMLHawk: modelo de documento XML con posiciones, XPath y modelo de esquemas XSD"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

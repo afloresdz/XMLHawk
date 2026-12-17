@@ -9,8 +9,8 @@
 use crate::tab::{Component, DocTab, SchemaState};
 use crate::theme::*;
 use eframe::egui::{self, pos2, vec2, Color32, FontId, Galley, Pos2, Rect, RichText, Sense, Stroke, Vec2};
-use nodo_core::doc::NodeId;
-use nodo_core::xsd::{CompositorKind, DKind, DNode, Schema, SimpleType, SimpleVariety, Use};
+use xmlhawk_core::doc::NodeId;
+use xmlhawk_core::xsd::{CompositorKind, DKind, DNode, Schema, SimpleType, SimpleVariety, Use};
 use std::sync::Arc;
 
 const BOX_H: f32 = 26.0;
@@ -117,7 +117,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Option<NodeId> {
                         if let Some(d) = &g.doc {
                             ui.label(RichText::new(d).italics().color(MUTED));
                         }
-                        let ct = nodo_core::xsd::ComplexType { attributes: g.attributes.clone(), ..Default::default() };
+                        let ct = xmlhawk_core::xsd::ComplexType { attributes: g.attributes.clone(), ..Default::default() };
                         attributes_table(ui, &st.schema.effective_attributes(&ct, 0));
                         if ui.link("Ir a la definición").clicked() {
                             acts.push(Act::Jump(g.node));
@@ -322,7 +322,7 @@ fn simple_type_card(ui: &mut egui::Ui, t: &SimpleType, acts: &mut Vec<Act>) {
     }
 }
 
-pub fn attributes_table(ui: &mut egui::Ui, attrs: &[nodo_core::xsd::AttributeDecl]) {
+pub fn attributes_table(ui: &mut egui::Ui, attrs: &[xmlhawk_core::xsd::AttributeDecl]) {
     if attrs.is_empty() {
         return;
     }

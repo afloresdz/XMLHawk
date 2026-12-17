@@ -1,9 +1,9 @@
 //! Un documento abierto: texto, análisis, historial y estado de las vistas.
 
-use nodo_core::doc::{Document, NodeId, NodeKind, WellFormedError, ROOT};
-use nodo_core::edit::{self, Patch};
-use nodo_core::xpath::XPathItem;
-use nodo_core::xsd::Schema;
+use xmlhawk_core::doc::{Document, NodeId, NodeKind, WellFormedError, ROOT};
+use xmlhawk_core::edit::{self, Patch};
+use xmlhawk_core::xpath::XPathItem;
+use xmlhawk_core::xsd::Schema;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -130,7 +130,7 @@ pub struct CellEdit {
 /// Estado de la vista de esquema.
 pub struct SchemaState {
     pub schema: Schema,
-    pub root: Option<nodo_core::xsd::DNode>,
+    pub root: Option<xmlhawk_core::xsd::DNode>,
     /// Qué componente se está mostrando: (tipo, índice).
     pub showing: Option<(Component, usize)>,
     /// Ruta (índices de hijo) de la caja seleccionada en el diagrama.

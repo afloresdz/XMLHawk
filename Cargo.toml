@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/nodo-core", "crates/nodo-app"]
+members = ["crates/xmlhawk-core", "crates/xmlhawk-app"]
 
 [workspace.package]
 version = "0.1.0"

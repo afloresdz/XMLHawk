@@ -10,9 +10,9 @@
 use crate::tab::{CellEdit, DocTab, EditTarget, GridState};
 use crate::theme::*;
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
-use nodo_core::doc::{Document, NodeId, NodeKind, QName};
-use nodo_core::edit::{self, Patch};
-use nodo_core::xpath::XPathItem;
+use xmlhawk_core::doc::{Document, NodeId, NodeKind, QName};
+use xmlhawk_core::edit::{self, Patch};
+use xmlhawk_core::xpath::XPathItem;
 use std::collections::HashSet;
 
 const MAX_TABLE_ROWS: usize = 400;
@@ -96,7 +96,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Vec<GridAction> {
         .show(ui, |ui| {
             ui.add_space(4.0);
             block(ui, "doc", |ui| {
-                for &c in &cx.doc.node(nodo_core::doc::ROOT).children.clone() {
+                for &c in &cx.doc.node(xmlhawk_core::doc::ROOT).children.clone() {
                     let n = cx.doc.node(c);
                     match n.kind {
                         NodeKind::Element => element_row(ui, &mut cx, c, 1),

@@ -60,15 +60,15 @@ fn icon() -> egui::IconData {
 
 fn main() -> eframe::Result {
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    // NODO_RENDERER=glow fuerza OpenGL si el controlador gráfico da problemas.
-    let renderer = match std::env::var("NODO_RENDERER").as_deref() {
+    // XMLHAWK_RENDERER=glow fuerza OpenGL si el controlador gráfico da problemas.
+    let renderer = match std::env::var("XMLHAWK_RENDERER").as_deref() {
         Ok("glow") | Ok("opengl") => eframe::Renderer::Glow,
         _ => eframe::Renderer::Wgpu,
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Nodo")
-            .with_app_id("nodo-xml")
+            .with_title("XMLHawk")
+            .with_app_id("xmlhawk")
             .with_inner_size([1360.0, 860.0])
             .with_min_inner_size([820.0, 520.0])
             .with_icon(icon())
@@ -76,5 +76,5 @@ fn main() -> eframe::Result {
         renderer,
         ..Default::default()
     };
-    eframe::run_native("Nodo", options, Box::new(move |cc| Ok(Box::new(app::NodoApp::new(cc, files)))))
+    eframe::run_native("XMLHawk", options, Box::new(move |cc| Ok(Box::new(app::XmlHawkApp::new(cc, files)))))
 }

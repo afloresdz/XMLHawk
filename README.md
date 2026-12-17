@@ -1,10 +1,10 @@
-# Nodo — editor XML gráfico
+# XMLHawk — editor XML gráfico
 
-Nodo es un editor XML de escritorio escrito en Rust. Su objetivo es ofrecer una
+XMLHawk es un editor XML de escritorio escrito en Rust. Su objetivo es ofrecer una
 alternativa libre a los editores XML comerciales con vista gráfica: ver y editar
 documentos como tablas anidadas y explorar esquemas XSD como diagramas.
 
-> Nombre provisional. Proyecto en fase inicial (MVP).
+> Proyecto en fase inicial (MVP).
 
 ![Cuadrícula con resultados de XPath](docs/capturas/cuadricula-xpath.png)
 
@@ -67,7 +67,7 @@ Requiere [Rust](https://rustup.rs) estable.
 cargo build --release
 ```
 
-El ejecutable queda en `target\release\nodo.exe`. No necesita instalación ni
+El ejecutable queda en `target\release\xmlhawk.exe`. No necesita instalación ni
 DLL adicionales.
 
 ### Desde Linux para Windows (compilación cruzada)
@@ -86,22 +86,22 @@ cargo run --release
 
 ### Problemas con la tarjeta gráfica
 
-Nodo usa `wgpu` (DirectX 12 / Vulkan). Si la ventana no se dibuja bien (por
+XMLHawk usa `wgpu` (DirectX 12 / Vulkan). Si la ventana no se dibuja bien (por
 ejemplo en algunas máquinas virtuales o escritorios remotos), se puede forzar
 OpenGL:
 
 ```bash
-set NODO_RENDERER=glow
-nodo.exe
+set XMLHAWK_RENDERER=glow
+xmlhawk.exe
 ```
 
 ## Estructura
 
 ```
 crates/
-  nodo-core/   modelo del documento con posiciones, ediciones como parches,
+  xmlhawk-core/   modelo del documento con posiciones, ediciones como parches,
                formateo, XPath y modelo de esquemas XSD (sin interfaz)
-  nodo-app/    aplicación de escritorio (egui/eframe)
+  xmlhawk-app/    aplicación de escritorio (egui/eframe)
 samples/       ejemplos incluidos en el programa (catálogo XML y su XSD)
 ```
 

@@ -4,7 +4,7 @@ use crate::highlight::{self, Overlays};
 use crate::tab::DocTab;
 use crate::theme;
 use eframe::egui::{self, text::CCursor, text_selection::CCursorRange, Color32, Galley, Sense};
-use nodo_core::xpath::XPathItem;
+use xmlhawk_core::xpath::XPathItem;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 

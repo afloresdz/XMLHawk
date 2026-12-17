@@ -1,4 +1,4 @@
-//! Ventana principal de Nodo.
+//! Ventana principal de XMLHawk.
 
 use crate::grid_view::{self, GridAction};
 use crate::samples;
@@ -8,8 +8,8 @@ use crate::text_view::{self, HighlightCache};
 use crate::theme::{self, *};
 use crate::outline;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
-use nodo_core::doc::{Document, NodeId, NodeKind};
-use nodo_core::xpath::{self, XPathItem};
+use xmlhawk_core::doc::{Document, NodeId, NodeKind};
+use xmlhawk_core::xpath::{self, XPathItem};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -54,7 +54,7 @@ enum Pending {
     Exit,
 }
 
-pub struct NodoApp {
+pub struct XmlHawkApp {
     tabs: Vec<DocTab>,
     active: usize,
     next_id: u64,
@@ -91,11 +91,11 @@ fn now() -> String {
     format!("{:02}:{:02}:{:02}", (secs / 3600) % 24, (secs / 60) % 60, secs % 60)
 }
 
-impl NodoApp {
+impl XmlHawkApp {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Self {
         theme::apply(&cc.egui_ctx);
         let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
-        let mut app = NodoApp {
+        let mut app = XmlHawkApp {
             tabs: Vec::new(),
             active: 0,
             next_id: 1,
@@ -118,7 +118,7 @@ impl NodoApp {
         if app.tabs.is_empty() {
             app.open_sample(samples::CATALOGO_XSD_NAME);
             app.open_sample(samples::CATALOGO_XML_NAME);
-            app.msg(Level::Info, "Bienvenido a Nodo. Se han abierto dos ejemplos: un catálogo XML y su esquema XSD.", None, None);
+            app.msg(Level::Info, "Bienvenido a XMLHawk. Se han abierto dos ejemplos: un catálogo XML y su esquema XSD.", None, None);
         }
         app
     }
@@ -291,8 +291,8 @@ impl NodoApp {
             self.msg(Level::Warn, "No se puede formatear: el documento no está bien formado.", Some(id), None);
             return;
         };
-        let unit = nodo_core::edit::indent_unit(&tab.source, doc);
-        let out = nodo_core::format::pretty_print(&tab.source, doc, &unit);
+        let unit = xmlhawk_core::edit::indent_unit(&tab.source, doc);
+        let out = xmlhawk_core::format::pretty_print(&tab.source, doc, &unit);
         tab.replace_all(out);
         let id = tab.id;
         self.msg(Level::Ok, "Documento formateado con sangría.", Some(id), None);
@@ -542,7 +542,7 @@ impl NodoApp {
                     self.shortcuts_help = true;
                     ui.close();
                 }
-                if ui.button("Acerca de Nodo").clicked() {
+                if ui.button("Acerca de XMLHawk").clicked() {
                     self.about = true;
                     ui.close();
                 }
@@ -649,7 +649,7 @@ impl NodoApp {
         if self.tabs.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() / 3.0);
-                ui.heading("Nodo");
+                ui.heading("XMLHawk");
                 ui.label(RichText::new("Editor XML gráfico").color(MUTED));
                 ui.add_space(10.0);
                 if ui.button("Abrir un documento…").clicked() {
@@ -990,7 +990,7 @@ impl NodoApp {
         if self.about {
             let r = egui::Modal::new(egui::Id::unique("acerca")).show(ctx, |ui| {
                 ui.set_width(380.0);
-                ui.heading("Nodo");
+                ui.heading("XMLHawk");
                 ui.label(format!("Editor XML gráfico · versión {}", env!("CARGO_PKG_VERSION")));
                 ui.add_space(6.0);
                 ui.label("Vistas de texto, cuadrícula y diagrama de esquemas XSD, con XPath 3.1.");
@@ -1208,7 +1208,7 @@ fn node_info(ui: &mut egui::Ui, tab: &DocTab) {
     }
 }
 
-impl eframe::App for NodoApp {
+impl eframe::App for XmlHawkApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
@@ -1226,8 +1226,8 @@ impl eframe::App for NodoApp {
         }
 
         let title = match self.tabs.get(self.active) {
-            Some(t) => format!("{} — Nodo", t.display_title()),
-            None => "Nodo".to_string(),
+            Some(t) => format!("{} — XMLHawk", t.display_title()),
+            None => "XMLHawk".to_string(),
         };
         if title != self.window_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));

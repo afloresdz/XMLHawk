@@ -3,7 +3,7 @@
 use crate::tab::DocTab;
 use crate::theme::*;
 use eframe::egui::{self, collapsing_header::CollapsingState, RichText};
-use nodo_core::doc::{Document, NodeId};
+use xmlhawk_core::doc::{Document, NodeId};
 
 const MAX_CHILDREN: usize = 2000;
 
