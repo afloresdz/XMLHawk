@@ -16,6 +16,8 @@ documentos como tablas anidadas y explorar esquemas XSD como diagramas.
 
 ![Validación con el esquema: error marcado en la tabla y en el panel](docs/capturas/validacion.png)
 
+![Ayudantes de entrada: elementos, atributos y valores permitidos; desplegable en la cuadrícula](docs/capturas/ayudantes.png)
+
 <details>
 <summary>Más capturas: vista de texto y tema claro</summary>
 
@@ -61,6 +63,22 @@ documentos como tablas anidadas y explorar esquemas XSD como diagramas.
   se resuelven.
 - Si un esquema está abierto en otra pestaña, se usa su versión sin guardar.
 
+**Ayudantes de entrada**
+- Panel lateral con lo que el esquema permite para el elemento seleccionado:
+  - **Elementos** que pueden ir dentro y detrás, en el orden del esquema. Al
+    pulsar uno se inserta **en la posición correcta** y **con sus atributos e
+    hijos obligatorios**. Los obligatorios que faltan se destacan.
+  - **Atributos**: los que tiene, los que faltan (los obligatorios en rojo) y su
+    tipo; un clic los añade.
+  - **Valores**: los permitidos (enumeraciones, `true`/`false`) y las facetas.
+- En la cuadrícula, al editar un valor con lista cerrada se abre un **desplegable**.
+- En la vista de texto, **autocompletado** tras `<`, tras un espacio dentro de una
+  etiqueta y dentro de las comillas de un atributo (o con Ctrl+Espacio):
+  elementos válidos en el cursor, atributos y valores. ↑/↓ para elegir, Intro o
+  Tab para aceptar.
+- **Sangría automática** al pulsar Intro en la vista de texto.
+- El esquema se carga nada más abrir el documento.
+
 **Vista de texto**
 - Resaltado de sintaxis, números de línea y marca del error en su posición.
 - Sincronizada con las demás vistas: al seleccionar un nodo se salta a su etiqueta.
@@ -85,13 +103,13 @@ documentos como tablas anidadas y explorar esquemas XSD como diagramas.
 
 ## Hoja de ruta
 
-1. Ayudantes de entrada: sugerir elementos y atributos válidos según el esquema.
-2. Mostrar en el diagrama los componentes de `xs:include` / `xs:import`.
-3. Validación: restricciones de identidad (`key`, `keyref`, `unique`) y esquemas
+1. Mostrar en el diagrama los componentes de `xs:include` / `xs:import`.
+2. Validación: restricciones de identidad (`key`, `keyref`, `unique`) y esquemas
    remotos (`http://`).
-4. XSLT y XQuery (xee para XSLT 3.0 cuando madure; Saxon como motor externo opcional).
-5. Buscar y reemplazar, comparar documentos, vista de cuadrícula virtualizada
+3. XSLT y XQuery (xee para XSLT 3.0 cuando madure; Saxon como motor externo opcional).
+4. Buscar y reemplazar, comparar documentos, vista de cuadrícula virtualizada
    para archivos muy grandes.
+5. Generar un XML de ejemplo a partir de un esquema.
 
 ## Compilar
 
@@ -136,7 +154,8 @@ xmlhawk.exe
 ```
 crates/
   xmlhawk-core/   modelo del documento con posiciones, ediciones como parches,
-               formateo, XPath, modelo de esquemas XSD y validación (sin interfaz)
+               formateo, XPath, modelo de esquemas XSD, validación y ayudantes
+               de entrada (sin interfaz)
   xmlhawk-app/    aplicación de escritorio (egui/eframe)
 samples/       ejemplos incluidos en el programa (catálogo XML y su XSD)
 ```

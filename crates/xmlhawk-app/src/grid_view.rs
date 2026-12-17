@@ -246,6 +246,34 @@ fn value_cell(ui: &mut egui::Ui, cx: &mut Cx, key: String, target: EditTarget, v
 
 fn value_cell_inner(ui: &mut egui::Ui, cx: &mut Cx, key: String, target: EditTarget, value: &str, owner: NodeId, attr: Option<usize>) {
     if let Some(ed) = cx.editing.as_mut().filter(|e| e.key == key) {
+        if !ed.options.is_empty() {
+            // Lista cerrada según el esquema: desplegable.
+            let mut chosen = None;
+            let current = ed.buffer.clone();
+            let combo = egui::ComboBox::from_id_salt(("valores", &key))
+                .selected_text(RichText::new(&current).monospace())
+                .width(200.0)
+                .show_ui(ui, |ui| {
+                    for o in &ed.options {
+                        if ui.selectable_label(current.trim() == o, RichText::new(o).monospace()).clicked() {
+                            chosen = Some(o.clone());
+                        }
+                    }
+                });
+            if !ed.focus_requested {
+                // Abrir la lista directamente al empezar a editar.
+                egui::Popup::open_id(ui.ctx(), combo.response.id.with("popup"));
+                ed.focus_requested = true;
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                cx.actions.push(GridAction::CancelEdit);
+            } else if let Some(v) = chosen {
+                ed.buffer = v;
+                let ed = ed.clone();
+                commit(cx, &ed);
+            }
+            return;
+        }
         let multiline = ed.buffer.contains('\n');
         let te = if multiline {
             egui::TextEdit::multiline(&mut ed.buffer).desired_rows(3)
@@ -303,7 +331,7 @@ fn start_edit(cx: &mut Cx, key: String, target: EditTarget, value: String) {
         cx.actions.push(GridAction::Error(l("Corrige primero los errores del texto para poder editar.", "Fix the errors in the text first to be able to edit.").into()));
         return;
     }
-    cx.actions.push(GridAction::StartEdit(CellEdit { key, target, buffer: value, focus_requested: false }));
+    cx.actions.push(GridAction::StartEdit(CellEdit { key, target, buffer: value, focus_requested: false, options: Vec::new() }));
 }
 
 fn commit(cx: &mut Cx, ed: &CellEdit) {

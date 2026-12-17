@@ -1,5 +1,6 @@
 //! Núcleo de XMLHawk, un editor XML gráfico.
 //!
+//! - [`assist`]: ayudantes de entrada (elementos, atributos y valores permitidos).
 //! - [`doc`]: modelo del documento con la posición de cada nodo en el texto.
 //! - [`edit`]: ediciones expresadas como parches sobre el texto.
 //! - [`format`]: formateo con sangría.
@@ -7,6 +8,7 @@
 //! - [`xsd`]: modelo de esquemas XSD y árbol del diagrama.
 //! - [`validate`]: validación contra un esquema XSD.
 
+pub mod assist;
 pub mod doc;
 pub mod edit;
 pub mod format;

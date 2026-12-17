@@ -16,6 +16,8 @@ tables and explore XSD schemas as diagrams.
 
 ![Schema validation: the error is marked in the table and listed in the panel](docs/screenshots/validation.png)
 
+![Entry helpers: allowed elements, attributes and values; drop-down list in the grid](docs/screenshots/entry-helpers.png)
+
 <details>
 <summary>More screenshots: text view and light theme</summary>
 
@@ -61,6 +63,21 @@ tables and explore XSD schemas as diagrams.
 - In an XSD, F8 checks that all its references (types, groups, elements) resolve.
 - If a schema is open in another tab, its unsaved version is used.
 
+**Entry helpers**
+- Side panel with what the schema allows for the selected element:
+  - **Elements** that can go inside and after it, in schema order. Clicking one
+    inserts it **at the right position** and **with its required attributes and
+    children**. Missing required elements are highlighted.
+  - **Attributes**: present, missing (required ones in red) and their type;
+    click to add.
+  - **Values**: allowed values (enumerations, `true`/`false`) and facets.
+- In the grid, editing a value with a closed list opens a **drop-down list**.
+- In the text view, **autocompletion** after `<`, after a space inside a tag and
+  inside attribute quotes (or with Ctrl+Space): elements valid at the cursor,
+  attributes and values. ↑/↓ to choose, Enter or Tab to accept.
+- **Automatic indentation** when pressing Enter in the text view.
+- The schema is loaded as soon as the document is opened.
+
 **Text view**
 - Syntax highlighting, line numbers and the error marked at its position.
 - In sync with the other views: selecting a node jumps to its tag.
@@ -85,13 +102,13 @@ tables and explore XSD schemas as diagrams.
 
 ## Roadmap
 
-1. Entry helpers: suggest the elements and attributes the schema allows.
-2. Show `xs:include` / `xs:import` components in the diagram.
-3. Validation: identity constraints (`key`, `keyref`, `unique`) and remote
+1. Show `xs:include` / `xs:import` components in the diagram.
+2. Validation: identity constraints (`key`, `keyref`, `unique`) and remote
    schemas (`http://`).
-4. XSLT and XQuery (xee for XSLT 3.0 once it matures; Saxon as an optional
+3. XSLT and XQuery (xee for XSLT 3.0 once it matures; Saxon as an optional
    external engine).
-5. Find and replace, document comparison, virtualized grid view for very large files.
+4. Find and replace, document comparison, virtualized grid view for very large files.
+5. Generate a sample XML document from a schema.
 
 ## Building
 
@@ -135,7 +152,7 @@ xmlhawk.exe
 ```
 crates/
   xmlhawk-core/   document model with positions, edits as patches, pretty-print,
-                  XPath, XSD schema model and validation (no UI)
+                  XPath, XSD schema model, validation and entry helpers (no UI)
   xmlhawk-app/    desktop application (egui/eframe)
 samples/          samples bundled with the program (an XML catalog and its XSD)
 ```

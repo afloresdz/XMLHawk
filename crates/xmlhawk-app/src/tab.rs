@@ -128,6 +128,8 @@ pub struct CellEdit {
     pub target: EditTarget,
     pub buffer: String,
     pub focus_requested: bool,
+    /// Valores permitidos por el esquema (si es una lista cerrada).
+    pub options: Vec<String>,
 }
 
 /// Estado de la vista de esquema.
@@ -234,6 +236,11 @@ pub struct DocTab {
     pub schema: Option<SchemaState>,
     pub xpath: XPathState,
     pub validation: Option<ValidationState>,
+    /// Esquema para los ayudantes de entrada (se carga al abrir el documento).
+    pub assist_schema: Option<Arc<Schema>>,
+    /// Ubicaciones de esquema con las que se cargó `assist_schema`.
+    pub assist_key: String,
+    pub assist_error: Option<String>,
     /// Petición pendiente de mover el cursor de la vista de texto (rango en bytes).
     pub pending_jump: Option<std::ops::Range<usize>>,
     /// Posición del cursor en la vista de texto (bytes), para la barra de estado.
@@ -265,6 +272,9 @@ impl DocTab {
             schema: None,
             xpath: XPathState { expr: String::new(), result: None, default_ns: None, elapsed_ms: 0.0 },
             validation: None,
+            assist_schema: None,
+            assist_key: String::new(),
+            assist_error: None,
             pending_jump: None,
             cursor: 0,
         };

@@ -209,26 +209,35 @@ pub fn add_attribute(doc: &Document, el: NodeId, name: &str, value: &str) -> Pat
     Patch::insert(pos, format!(" {name}=\"{}\"", escape_attr(value, '"')))
 }
 
+/// Prefija cada línea del fragmento, salvo la primera, con `indent`.
+fn indent_lines(snippet: &str, indent: &str) -> String {
+    snippet.lines().enumerate().map(|(i, l)| if i == 0 { l.to_string() } else { format!("{indent}{l}") }).collect::<Vec<_>>().join("\n")
+}
+
 /// Añade un elemento hijo vacío al final del contenido.
 pub fn add_child_element(source: &str, doc: &Document, el: NodeId, name: &str) -> Patch {
+    add_child_snippet(source, doc, el, &format!("<{name}/>"))
+}
+
+/// Añade un fragmento XML (quizá de varias líneas, con sangría relativa) como
+/// último hijo de un elemento.
+pub fn add_child_snippet(source: &str, doc: &Document, el: NodeId, snippet: &str) -> Patch {
     let n = doc.node(el);
     let indent = indent_of(source, n.range.start);
     let child_indent = format!("{indent}{}", indent_unit(source, doc));
+    let body = indent_lines(snippet, &child_indent);
     if n.self_closing {
         let slash = source[..n.start_tag_end - 2].trim_end().len();
-        return Patch::new(
-            slash..n.start_tag_end,
-            format!(">\n{child_indent}<{name}/>\n{indent}</{}>", n.name.display()),
-        );
+        return Patch::new(slash..n.start_tag_end, format!(">\n{child_indent}{body}\n{indent}</{}>", n.name.display()));
     }
     let end_tag_start = end_tag_name_range(source, doc, el).map(|r| r.start - 2).unwrap_or(n.range.end);
     if doc.is_simple_element(el) && !doc.simple_text(el).trim().is_empty() {
         // Contenido mixto: insertar sin saltos de línea.
-        return Patch::insert(end_tag_start, format!("<{name}/>"));
+        let inline: String = snippet.lines().map(str::trim).collect();
+        return Patch::insert(end_tag_start, inline);
     }
     let content_end = source[..end_tag_start].trim_end().len().max(n.start_tag_end);
-    Patch::insert(content_end, format!("\n{child_indent}<{name}/>"))
-        .with_trailing_newline(source, end_tag_start, &indent, content_end)
+    Patch::insert(content_end, format!("\n{child_indent}{body}")).with_trailing_newline(source, end_tag_start, &indent, content_end)
 }
 
 impl Patch {
@@ -243,11 +252,29 @@ impl Patch {
     }
 }
 
+/// Inserta un fragmento justo antes de un nodo, en su propia línea.
+pub fn insert_before_snippet(source: &str, doc: &Document, id: NodeId, snippet: &str) -> Patch {
+    let n = doc.node(id);
+    let line_start = source[..n.range.start].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    if source[line_start..n.range.start].trim().is_empty() {
+        let indent = indent_of(source, n.range.start);
+        Patch::insert(n.range.start, format!("{}\n{indent}", indent_lines(snippet, &indent)))
+    } else {
+        let inline: String = snippet.lines().map(str::trim).collect();
+        Patch::insert(n.range.start, inline)
+    }
+}
+
 /// Inserta un elemento hermano vacío justo después del nodo.
 pub fn add_sibling_after(source: &str, doc: &Document, id: NodeId, name: &str) -> Patch {
+    add_sibling_snippet_after(source, doc, id, &format!("<{name}/>"))
+}
+
+/// Inserta un fragmento justo después de un nodo, en una línea nueva.
+pub fn add_sibling_snippet_after(source: &str, doc: &Document, id: NodeId, snippet: &str) -> Patch {
     let n = doc.node(id);
     let indent = indent_of(source, n.range.start);
-    Patch::insert(n.range.end, format!("\n{indent}<{name}/>"))
+    Patch::insert(n.range.end, format!("\n{indent}{}", indent_lines(snippet, &indent)))
 }
 
 /// Duplica un nodo justo después de sí mismo (útil para añadir filas a una tabla).
@@ -303,6 +330,18 @@ mod tests {
             vec![add_child_element(s, d, a, "c")]
         });
         assert_eq!(out, "<r>\n  <a>\n    <c/>\n  </a>\n</r>");
+    }
+
+    #[test]
+    fn inserts_multiline_snippets() {
+        let snippet = "<libro isbn=\"\">\n  <titulo/>\n</libro>";
+        let out = run("<c>\n  <x/>\n</c>", |s, d| vec![add_child_snippet(s, d, d.root_element().unwrap(), snippet)]);
+        assert_eq!(out, "<c>\n  <x/>\n  <libro isbn=\"\">\n    <titulo/>\n  </libro>\n</c>");
+        let out = run("<c>\n  <x/>\n</c>", |s, d| {
+            let x = d.element_children(d.root_element().unwrap()).next().unwrap();
+            vec![insert_before_snippet(s, d, x, snippet)]
+        });
+        assert_eq!(out, "<c>\n  <libro isbn=\"\">\n    <titulo/>\n  </libro>\n  <x/>\n</c>");
     }
 
     #[test]

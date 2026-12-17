@@ -3,6 +3,9 @@
 use xmlhawk_core::i18n::{l, set_lang, Lang};
 use xmlhawk_core::tr;
 use crate::grid_view::{self, GridAction};
+use crate::helpers;
+use crate::tab::EditTarget;
+use xmlhawk_core::assist::Assist;
 use crate::samples;
 use crate::schema_view;
 use crate::tab::{schema_issues, DocTab, Encoding, ValidationKind, ValidationState, View};
@@ -47,6 +50,8 @@ struct Settings {
     recent: Vec<String>,
     show_left: bool,
     show_bottom: bool,
+    /// Panel de ayudantes de entrada.
+    show_helpers: bool,
     /// Tema oscuro (el de la marca) o claro.
     dark: bool,
     /// Idioma elegido; si no hay, el del sistema.
@@ -55,7 +60,7 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { recent: Vec::new(), show_left: true, show_bottom: true, dark: true, lang: None }
+        Settings { recent: Vec::new(), show_left: true, show_bottom: true, show_helpers: true, dark: true, lang: None }
     }
 }
 
@@ -531,7 +536,15 @@ impl XmlHawkApp {
         }
         self.bottom = if state.is_valid() { BottomTab::Messages } else { BottomTab::Validation };
         self.settings.show_bottom = true;
-        self.tabs[self.active].validation = Some(state);
+        let t = &mut self.tabs[self.active];
+        if state.kind == ValidationKind::Instance {
+            if let Some(schema) = &state.schema {
+                // El mismo esquema sirve para los ayudantes de entrada.
+                t.assist_schema = Some(schema.clone());
+                t.assist_error = None;
+            }
+        }
+        t.validation = Some(state);
     }
 
     /// Elige un XSD y lo indica en el documento (xsi:noNamespaceSchemaLocation o xsi:schemaLocation).
@@ -806,6 +819,7 @@ impl XmlHawkApp {
                 ui.separator();
                 ui.checkbox(&mut self.settings.show_left, l("Panel de estructura e información", "Outline and info panel"));
                 ui.checkbox(&mut self.settings.show_bottom, l("Panel de mensajes y XPath", "Messages and XPath panel"));
+                ui.checkbox(&mut self.settings.show_helpers, l("Ayudantes de entrada", "Entry helpers"));
                 ui.separator();
                 if ui.checkbox(&mut self.settings.dark, l("Tema oscuro", "Dark theme")).changed() {
                     theme::set_dark(ui.ctx(), self.settings.dark);
@@ -1022,7 +1036,9 @@ impl XmlHawkApp {
         egui::CentralPanel::default().show(ui, |ui| match view {
             View::Text => {
                 let cache = self.caches.entry(tab_id).or_default();
-                text_view::show(ui, &mut self.tabs[active], cache);
+                let schema = self.tabs[active].assist_schema.clone();
+                let assist = schema.as_deref().map(Assist::new);
+                text_view::show(ui, &mut self.tabs[active], cache, assist.as_ref());
             }
             View::Grid => {
                 let actions = grid_view::show(ui, &mut self.tabs[active]);
@@ -1063,7 +1079,13 @@ impl XmlHawkApp {
                             t.grid.as_list.insert(k);
                         }
                     }
-                    GridAction::StartEdit(e) => new_edit = Some(e),
+                    GridAction::StartEdit(mut e) => {
+                        // Al empezar a editar, buscar los valores que permite el esquema.
+                        if !e.focus_requested && e.options.is_empty() {
+                            e.options = value_options(t, &e.target);
+                        }
+                        new_edit = Some(e);
+                    }
                     GridAction::CancelEdit => cancel = true,
                     GridAction::CopyText(s) => ctx.copy_text(s),
                     GridAction::ShowInText(id) => {
@@ -1089,6 +1111,80 @@ impl XmlHawkApp {
         let id = self.tabs[active].id;
         for e in errors {
             self.msg(Level::Warn, e, Some(id), None);
+        }
+    }
+
+    /// Carga el esquema del documento activo para los ayudantes (si cambió su ubicación).
+    fn ensure_assist_schema(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        if tab.is_xsd() {
+            return;
+        }
+        let Some(doc) = tab.current_doc() else { return };
+        let locs = schemas::schema_locations(doc);
+        let base = match &tab.path {
+            Some(p) => Some(Source::File(p.clone())),
+            None => samples::get(&tab.title).map(|_| Source::Sample(tab.title.clone())),
+        };
+        let key = format!("{:?}|{}", base.as_ref().map(|b| b.label()), locs.join(" "));
+        if key == tab.assist_key {
+            return;
+        }
+        let result = if locs.is_empty() {
+            Err(None)
+        } else {
+            let mut roots = Vec::new();
+            let mut err = None;
+            for loc in &locs {
+                match schemas::resolve_location(base.as_ref(), loc) {
+                    Ok(s) => roots.push((s, None)),
+                    Err(e) => err = Some(e),
+                }
+            }
+            match err {
+                Some(e) => Err(Some(e)),
+                None => {
+                    let tabs = &self.tabs;
+                    let opener = |p: &Path| tabs.iter().find(|t| t.path.as_deref() == Some(p)).map(|t| t.source.clone());
+                    schemas::load(roots, &opener).map(|l| l.schema).map_err(Some)
+                }
+            }
+        };
+        let t = &mut self.tabs[self.active];
+        t.assist_key = key;
+        match result {
+            Ok(schema) => {
+                t.assist_schema = Some(Arc::new(schema));
+                t.assist_error = None;
+            }
+            Err(e) => {
+                t.assist_schema = None;
+                t.assist_error = e;
+            }
+        }
+    }
+
+    fn helpers_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let schema = tab.assist_schema.clone();
+        let assist = schema.as_deref().map(Assist::new);
+        let action = helpers::show(ui, tab, assist.as_ref());
+        let Some(action) = action else { return };
+        let t = &mut self.tabs[self.active];
+        if !t.doc_current {
+            return;
+        }
+        match action {
+            helpers::HelperAction::Insert(patches, at) => {
+                t.apply_patches(patches);
+                // Seleccionar el elemento recién insertado.
+                if let Some(id) = t.doc.as_ref().and_then(|d| d.node_at_offset(at)) {
+                    let jump = t.view == View::Text;
+                    t.select(id, jump);
+                    t.reveal_in_grid(id);
+                }
+            }
+            helpers::HelperAction::Patch(patches) => t.apply_patches(patches),
         }
     }
 
@@ -1596,6 +1692,7 @@ impl eframe::App for XmlHawkApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
+        self.ensure_assist_schema();
 
         // Archivos arrastrados a la ventana
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
@@ -1629,6 +1726,14 @@ impl eframe::App for XmlHawkApp {
                 .min_size(90.0)
                 .show(ui, |ui| self.bottom_panel(ui));
         }
+        if self.settings.show_helpers && !self.tabs.is_empty() {
+            egui::Panel::right("ayudantes")
+                .resizable(true)
+                .default_size(250.0)
+                .min_size(190.0)
+                .max_size(420.0)
+                .show(ui, |ui| self.helpers_panel(ui));
+        }
         if self.settings.show_left && !self.tabs.is_empty() {
             egui::Panel::left("izquierda")
                 .resizable(true)
@@ -1654,4 +1759,21 @@ fn wordmark(ui: &mut egui::Ui, size: f32) {
         ui.label(RichText::new("XML").font(theme::semibold(size)).color(c().text));
         ui.label(RichText::new("Hawk").font(theme::semibold(size)).color(hawk));
     });
+}
+
+/// Valores que permite el esquema para la celda que se va a editar.
+fn value_options(t: &DocTab, target: &EditTarget) -> Vec<String> {
+    let (Some(schema), Some(doc)) = (t.assist_schema.as_deref(), t.current_doc()) else { return Vec::new() };
+    let assist = Assist::new(schema);
+    match target {
+        EditTarget::AttrValue(el, i) => {
+            let Some(decl) = assist.decl_for_node(doc, *el) else { return Vec::new() };
+            let a = &doc.node(*el).attributes[*i];
+            assist.attribute_values(&decl, &a.name.local, a.name.ns.as_deref()).values
+        }
+        EditTarget::ElementText(el) => {
+            assist.decl_for_node(doc, *el).map(|d| assist.element_values(&d).values).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
 }

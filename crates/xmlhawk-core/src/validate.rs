@@ -114,28 +114,34 @@ struct V<'a> {
     subst: Rc<SubstMap<'a>>,
 }
 
-type SubstMap<'a> = HashMap<(Option<String>, String), Vec<&'a ElementDecl>>;
+pub(crate) type SubstMap<'a> = HashMap<(Option<String>, String), Vec<&'a ElementDecl>>;
+
+/// Miembros de cada grupo de sustitución (cabeza → elementos globales),
+/// incluidos los miembros de los miembros.
+pub(crate) fn substitution_map(schema: &Schema) -> SubstMap<'_> {
+    let mut subst: SubstMap = HashMap::new();
+    for e in &schema.elements {
+        let mut head = e.substitution_group.clone();
+        let mut guard = 0;
+        while let Some(h) = head {
+            guard += 1;
+            if guard > 16 {
+                break;
+            }
+            let key = match schema.element_by_ref(&h) {
+                Some(hd) => (hd.ns.clone(), hd.name.clone()),
+                None => (h.ns.clone(), h.local.clone()),
+            };
+            subst.entry(key).or_default().push(e);
+            head = schema.element_by_ref(&h).and_then(|hd| hd.substitution_group.clone());
+        }
+    }
+    subst
+}
 
 impl<'a> V<'a> {
     fn new(doc: &'a Document, schema: &'a Schema) -> Self {
-        let mut subst: HashMap<(Option<String>, String), Vec<&'a ElementDecl>> = HashMap::new();
-        for e in &schema.elements {
-            // Cerrar la cadena: un miembro de un miembro también lo es de la cabeza.
-            let mut head = e.substitution_group.clone();
-            let mut guard = 0;
-            while let Some(h) = head {
-                guard += 1;
-                if guard > 16 {
-                    break;
-                }
-                let key = match schema.element_by_ref(&h) {
-                    Some(hd) => (hd.ns.clone(), hd.name.clone()),
-                    None => (h.ns.clone(), h.local.clone()),
-                };
-                subst.entry(key).or_default().push(e);
-                head = schema.element_by_ref(&h).and_then(|hd| hd.substitution_group.clone());
-            }
-        }
+        let subst = substitution_map(schema);
         V {
             doc,
             schema,
@@ -870,7 +876,7 @@ fn expected_list(set: &BTreeSet<String>) -> String {
 }
 
 /// Declaraciones de elemento alcanzables en un modelo de contenido, por nombre.
-fn collect_decls<'p>(
+pub(crate) fn collect_decls<'p>(
     p: &'p Particle,
     schema: &'p Schema,
     subst: &'p HashMap<(Option<String>, String), Vec<&'p ElementDecl>>,
@@ -907,19 +913,32 @@ fn collect_decls<'p>(
 
 /// Simulación del modelo de contenido sobre la secuencia de hijos, como un
 /// autómata: cada paso transforma el conjunto de posiciones alcanzables.
-struct Sim<'p> {
-    names: &'p [(Option<&'p str>, &'p str)],
-    schema: &'p Schema,
-    subst: &'p HashMap<(Option<String>, String), Vec<&'p ElementDecl>>,
+pub(crate) struct Sim<'p> {
+    pub(crate) names: &'p [(Option<&'p str>, &'p str)],
+    pub(crate) schema: &'p Schema,
+    pub(crate) subst: &'p HashMap<(Option<String>, String), Vec<&'p ElementDecl>>,
     /// Nombres que se intentaron en cada posición (para los mensajes).
-    expected: BTreeMap<usize, BTreeSet<String>>,
+    pub(crate) expected: BTreeMap<usize, BTreeSet<String>>,
     /// Posición más lejana alcanzada.
-    max_pos: usize,
-    budget: usize,
-    depth: usize,
+    pub(crate) max_pos: usize,
+    pub(crate) budget: usize,
+    pub(crate) depth: usize,
 }
 
-fn occurs_of(p: &Particle) -> Occurs {
+impl<'p> Sim<'p> {
+    pub(crate) fn new(names: &'p [(Option<&'p str>, &'p str)], schema: &'p Schema, subst: &'p SubstMap<'p>) -> Self {
+        Sim { names, schema, subst, expected: BTreeMap::new(), max_pos: 0, budget: 200_000, depth: 0 }
+    }
+
+    /// ¿Acepta el modelo la secuencia completa de nombres?
+    pub(crate) fn accepts(&mut self, p: &Particle) -> bool {
+        let start: BTreeSet<usize> = [0].into_iter().collect();
+        let end = self.step(p, &start);
+        end.contains(&self.names.len()) || self.budget == 0
+    }
+}
+
+pub(crate) fn occurs_of(p: &Particle) -> Occurs {
     match p {
         Particle::Element(e) => e.occurs,
         Particle::Compositor { occurs, .. } | Particle::GroupRef { occurs, .. } | Particle::Any { occurs, .. } => *occurs,
@@ -927,7 +946,7 @@ fn occurs_of(p: &Particle) -> Occurs {
 }
 
 impl Sim<'_> {
-    fn step(&mut self, p: &Particle, starts: &BTreeSet<usize>) -> BTreeSet<usize> {
+    pub(crate) fn step(&mut self, p: &Particle, starts: &BTreeSet<usize>) -> BTreeSet<usize> {
         let occ = occurs_of(p);
         let mut result = BTreeSet::new();
         if occ.min == 0 {

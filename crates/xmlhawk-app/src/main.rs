@@ -3,6 +3,7 @@
 
 mod app;
 mod grid_view;
+mod helpers;
 mod highlight;
 mod outline;
 mod samples;
