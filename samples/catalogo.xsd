@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified">
+  <xs:annotation>
+    <xs:documentation>Esquema de ejemplo para Nodo: catálogo de una librería.</xs:documentation>
+  </xs:annotation>
+
+  <xs:element name="catalogo">
+    <xs:annotation>
+      <xs:documentation>Raíz del catálogo: editoriales, libros y revistas.</xs:documentation>
+    </xs:annotation>
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="editorial" type="TipoEditorial" minOccurs="0" maxOccurs="unbounded"/>
+        <xs:choice maxOccurs="unbounded">
+          <xs:element name="libro" type="TipoLibro"/>
+          <xs:element name="revista" type="TipoRevista"/>
+        </xs:choice>
+      </xs:sequence>
+      <xs:attribute name="version" type="xs:string" use="required"/>
+      <xs:attribute name="actualizado" type="xs:date"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:complexType name="TipoEditorial">
+    <xs:sequence>
+      <xs:element name="nombre" type="xs:string"/>
+      <xs:element name="pais" type="xs:string"/>
+      <xs:element name="web" type="xs:anyURI" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="TipoPublicacion" abstract="true">
+    <xs:annotation>
+      <xs:documentation>Datos comunes a libros y revistas.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="titulo" type="xs:string"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="TipoLibro">
+    <xs:complexContent>
+      <xs:extension base="TipoPublicacion">
+        <xs:sequence>
+          <xs:element name="autor" type="xs:string" maxOccurs="unbounded"/>
+          <xs:element name="anio" type="xs:gYear"/>
+          <xs:group ref="GrupoPrecio"/>
+          <xs:element name="categorias" minOccurs="0">
+            <xs:complexType>
+              <xs:sequence>
+                <xs:element name="categoria" type="xs:string" maxOccurs="unbounded"/>
+              </xs:sequence>
+            </xs:complexType>
+          </xs:element>
+        </xs:sequence>
+        <xs:attribute name="isbn" type="TipoIsbn" use="required"/>
+        <xs:attributeGroup ref="AtributosDisponibilidad"/>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+
+  <xs:complexType name="TipoRevista">
+    <xs:complexContent>
+      <xs:extension base="TipoPublicacion">
+        <xs:sequence>
+          <xs:element name="numero" type="xs:positiveInteger"/>
+          <xs:group ref="GrupoPrecio"/>
+        </xs:sequence>
+        <xs:attribute name="issn" type="xs:string" use="required"/>
+        <xs:attribute name="periodicidad" type="TipoPeriodicidad"/>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+
+  <xs:group name="GrupoPrecio">
+    <xs:sequence>
+      <xs:element name="precio">
+        <xs:annotation>
+          <xs:documentation>Precio de venta al público, con su moneda.</xs:documentation>
+        </xs:annotation>
+        <xs:complexType>
+          <xs:simpleContent>
+            <xs:extension base="xs:decimal">
+              <xs:attribute name="moneda" type="TipoMoneda" default="EUR"/>
+            </xs:extension>
+          </xs:simpleContent>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:group>
+
+  <xs:attributeGroup name="AtributosDisponibilidad">
+    <xs:attribute name="idioma" type="xs:language" default="es"/>
+    <xs:attribute name="disponible" type="xs:boolean" default="true"/>
+  </xs:attributeGroup>
+
+  <xs:simpleType name="TipoIsbn">
+    <xs:annotation>
+      <xs:documentation>ISBN-13 sin guiones.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="97[89][0-9]{10}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="TipoMoneda">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="EUR"/>
+      <xs:enumeration value="USD"/>
+      <xs:enumeration value="GBP"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="TipoPeriodicidad">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="semanal"/>
+      <xs:enumeration value="mensual"/>
+      <xs:enumeration value="trimestral"/>
+    </xs:restriction>
+  </xs:simpleType>
+</xs:schema>

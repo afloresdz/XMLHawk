@@ -1,0 +1,11 @@
+[package]
+name = "nodo-core"
+description = "Núcleo de Nodo: modelo de documento XML con posiciones, XPath y modelo de esquemas XSD"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+roxmltree = "0.21.3"
+xee-xpath = "0.1.5"
+xot = "0.31.2"

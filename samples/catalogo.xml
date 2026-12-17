@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Catálogo de ejemplo para Nodo -->
+<catalogo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:noNamespaceSchemaLocation="catalogo.xsd"
+          version="1.2" actualizado="2026-12-01">
+  <editorial id="ed-01">
+    <nombre>Ediciones del Sur</nombre>
+    <pais>España</pais>
+    <web>https://ejemplo.org/sur</web>
+  </editorial>
+  <libro isbn="9788401234567" idioma="es" disponible="true">
+    <titulo>El jardín de los senderos</titulo>
+    <autor>Lucía Ferrer</autor>
+    <anio>2019</anio>
+    <precio moneda="EUR">18.90</precio>
+    <categorias>
+      <categoria>Narrativa</categoria>
+      <categoria>Relatos</categoria>
+    </categorias>
+  </libro>
+  <libro isbn="9788401987654" idioma="es" disponible="false">
+    <titulo>Mapas del agua</titulo>
+    <autor>Andrés Molina</autor>
+    <anio>2021</anio>
+    <precio moneda="EUR">22.50</precio>
+    <categorias>
+      <categoria>Ensayo</categoria>
+    </categorias>
+  </libro>
+  <libro isbn="9780307474728" idioma="en" disponible="true">
+    <titulo>Northern Lights in Winter</titulo>
+    <autor>Mary Holloway</autor>
+    <anio>2015</anio>
+    <precio moneda="USD">14.00</precio>
+    <categorias>
+      <categoria>Viajes</categoria>
+      <categoria>Fotografía</categoria>
+    </categorias>
+  </libro>
+  <libro isbn="9788433977328" idioma="ca" disponible="true">
+    <titulo>La casa de les set finestres</titulo>
+    <autor>Pere Soler</autor>
+    <anio>2023</anio>
+    <precio moneda="EUR">19.95</precio>
+    <categorias>
+      <categoria>Novela</categoria>
+    </categorias>
+  </libro>
+  <revista issn="1234-5678" periodicidad="mensual">
+    <titulo>Ciencia Abierta</titulo>
+    <numero>87</numero>
+    <precio moneda="EUR">6.50</precio>
+  </revista>
+</catalogo>

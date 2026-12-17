@@ -1,0 +1,819 @@
+//! Vista de cuadrícula: el documento como tablas anidadas.
+//!
+//! - Cada elemento es una fila: a la izquierda su nombre, a la derecha su
+//!   contenido (un valor o un bloque anidado con atributos e hijos).
+//! - Los elementos hermanos repetidos con el mismo nombre se muestran como
+//!   una tabla: una fila por elemento y una columna por atributo o hijo.
+//! - Doble clic sobre un valor o un nombre para editarlo. Clic derecho para
+//!   añadir, duplicar o eliminar nodos.
+
+use crate::tab::{CellEdit, DocTab, EditTarget, GridState};
+use crate::theme::*;
+use eframe::egui::{self, Color32, RichText, Sense, Stroke};
+use nodo_core::doc::{Document, NodeId, NodeKind, QName};
+use nodo_core::edit::{self, Patch};
+use nodo_core::xpath::XPathItem;
+use std::collections::HashSet;
+
+const MAX_TABLE_ROWS: usize = 400;
+
+pub enum GridAction {
+    Patch(Vec<Patch>),
+    Select(NodeId, Option<usize>),
+    Toggle(String, usize),
+    ToggleList(String),
+    StartEdit(CellEdit),
+    CancelEdit,
+    CopyText(String),
+    ShowInText(NodeId),
+    Error(String),
+}
+
+struct Cx<'a> {
+    source: &'a str,
+    doc: &'a Document,
+    keys: &'a [String],
+    st: &'a GridState,
+    editing: Option<CellEdit>,
+    selected: Option<NodeId>,
+    selected_attr: Option<usize>,
+    matches: HashSet<NodeId>,
+    attr_matches: HashSet<(NodeId, usize)>,
+    editable: bool,
+    actions: Vec<GridAction>,
+}
+
+pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Vec<GridAction> {
+    let Some(doc) = tab.doc.as_ref() else {
+        ui.add_space(20.0);
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new("El documento no está bien formado.").color(ERROR).size(15.0));
+            ui.label("Corrige el error en la vista de texto para ver la cuadrícula.");
+        });
+        return Vec::new();
+    };
+    let mut matches = HashSet::new();
+    let mut attr_matches = HashSet::new();
+    if tab.doc_current {
+        if let Some(Ok(items)) = &tab.xpath.result {
+            for it in items {
+                match it {
+                    XPathItem::Node(id) => {
+                        matches.insert(*id);
+                    }
+                    XPathItem::Attribute(el, i) => {
+                        attr_matches.insert((*el, *i));
+                    }
+                    XPathItem::Value { .. } => {}
+                }
+            }
+        }
+    }
+    if !tab.doc_current {
+        egui::Frame::new().fill(Color32::from_rgb(0xff, 0xf4, 0xe5)).inner_margin(6).show(ui, |ui| {
+            ui.colored_label(
+                WARN,
+                "⚠ El texto tiene errores. Se muestra la última versión correcta, en solo lectura.",
+            );
+        });
+    }
+    let mut cx = Cx {
+        source: &tab.source,
+        doc,
+        keys: &tab.keys,
+        st: &tab.grid,
+        editing: tab.grid.editing.clone(),
+        selected: tab.selected,
+        selected_attr: tab.selected_attr,
+        matches,
+        attr_matches,
+        editable: tab.doc_current,
+        actions: Vec::new(),
+    };
+    egui::ScrollArea::both()
+        .id_salt(("scroll-cuadricula", tab.id))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_space(4.0);
+            block(ui, "doc", |ui| {
+                for &c in &cx.doc.node(nodo_core::doc::ROOT).children.clone() {
+                    let n = cx.doc.node(c);
+                    match n.kind {
+                        NodeKind::Element => element_row(ui, &mut cx, c, 1),
+                        NodeKind::Comment | NodeKind::Pi => other_row(ui, &mut cx, c),
+                        _ => {}
+                    }
+                }
+            });
+            ui.add_space(12.0);
+        });
+    if let Some(e) = cx.editing.take() {
+        // Mantener el texto escrito entre fotogramas.
+        if !cx.actions.iter().any(|a| matches!(a, GridAction::StartEdit(_) | GridAction::CancelEdit | GridAction::Patch(_))) {
+            cx.actions.push(GridAction::StartEdit(e));
+        }
+    }
+    cx.actions
+}
+
+/// Celda con el contenido alineado arriba a la izquierda.
+fn top<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), add).inner
+}
+
+/// Bloque con borde que contiene una cuadrícula de dos columnas.
+fn block(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut egui::Ui)) {
+    top(ui, |ui| block_inner(ui, id, add));
+}
+
+fn block_inner(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .stroke(Stroke::new(1.0, GRID_BORDER))
+        .fill(GRID_CELL_BG)
+        .inner_margin(egui::Margin::same(3))
+        .corner_radius(2)
+        .show(ui, |ui| {
+            egui::Grid::new(id)
+                .num_columns(2)
+                .spacing(egui::vec2(10.0, 3.0))
+                .min_row_height(20.0)
+                .show(ui, |ui| add(ui));
+        });
+}
+
+/// Triángulo de expandir/contraer.
+fn toggle(ui: &mut egui::Ui, open: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 16.0), Sense::click());
+    let c = rect.center();
+    let color = if resp.hovered() { ACCENT } else { MUTED };
+    let pts = if open {
+        vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)]
+    } else {
+        vec![c + egui::vec2(-2.0, -4.0), c + egui::vec2(3.0, 0.0), c + egui::vec2(-2.0, 4.0)]
+    };
+    ui.painter().add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+    resp
+}
+
+fn spacer(ui: &mut egui::Ui) {
+    ui.allocate_exact_size(egui::vec2(14.0, 16.0), Sense::hover());
+}
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Element,
+    Attribute,
+    Namespace,
+    Text,
+    Comment,
+    Pi,
+    Table,
+}
+
+fn icon(ui: &mut egui::Ui, icon: Icon) {
+    let (text, color) = match icon {
+        Icon::Element => ("‹›", SYN_ELEMENT),
+        Icon::Attribute => ("=", SYN_ATTR),
+        Icon::Namespace => ("ns", SYN_PI),
+        Icon::Text => ("Abc", SYN_TEXT),
+        Icon::Comment => ("<!>", SYN_COMMENT),
+        Icon::Pi => ("<?>", SYN_PI),
+        Icon::Table => ("", SYN_ELEMENT),
+    };
+    if let Icon::Table = icon {
+        // Pequeña tabla dibujada a mano.
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
+        let r = egui::Rect::from_center_size(rect.center(), egui::vec2(12.0, 10.0));
+        let p = ui.painter();
+        p.rect_filled(r, 1.0, Color32::WHITE);
+        p.rect_stroke(r, 1.0, Stroke::new(1.0, color), egui::StrokeKind::Inside);
+        p.rect_filled(egui::Rect::from_min_max(r.min, egui::pos2(r.max.x, r.min.y + 3.0)), 1.0, color);
+        p.line_segment([egui::pos2(r.center().x, r.min.y), egui::pos2(r.center().x, r.max.y)], Stroke::new(1.0, color));
+        p.line_segment([egui::pos2(r.min.x, r.center().y + 1.5), egui::pos2(r.max.x, r.center().y + 1.5)], Stroke::new(1.0, color));
+        return;
+    }
+    ui.add_sized(
+        egui::vec2(22.0, 16.0),
+        egui::Label::new(RichText::new(text).monospace().size(11.0).color(color)).selectable(false),
+    );
+}
+
+/// Texto para mostrar en una celda: primera línea, recortada.
+fn display_value(v: &str) -> (String, bool) {
+    let trimmed = v.trim();
+    let first = trimmed.lines().next().unwrap_or("");
+    let mut s: String = first.chars().take(70).collect();
+    let cut = s.len() < first.len() || first.len() < trimmed.len();
+    if cut {
+        s.push('…');
+    }
+    (s, cut)
+}
+
+fn fill_for(cx: &Cx, id: NodeId, attr: Option<usize>) -> Color32 {
+    let selected = cx.selected == Some(id) && cx.selected_attr == attr;
+    let matched = match attr {
+        Some(i) => cx.attr_matches.contains(&(id, i)),
+        None => cx.matches.contains(&id),
+    };
+    if selected {
+        BG_SELECTED_STRONG
+    } else if matched {
+        BG_MATCH
+    } else {
+        Color32::TRANSPARENT
+    }
+}
+
+/// Celda de valor editable con doble clic.
+fn value_cell(ui: &mut egui::Ui, cx: &mut Cx, key: String, target: EditTarget, value: &str, owner: NodeId, attr: Option<usize>) {
+    top(ui, |ui| value_cell_inner(ui, cx, key, target, value, owner, attr));
+}
+
+fn value_cell_inner(ui: &mut egui::Ui, cx: &mut Cx, key: String, target: EditTarget, value: &str, owner: NodeId, attr: Option<usize>) {
+    if let Some(ed) = cx.editing.as_mut().filter(|e| e.key == key) {
+        let multiline = ed.buffer.contains('\n');
+        let te = if multiline {
+            egui::TextEdit::multiline(&mut ed.buffer).desired_rows(3)
+        } else {
+            egui::TextEdit::singleline(&mut ed.buffer)
+        };
+        let resp = ui.add(te.desired_width(280.0));
+        if !ed.focus_requested {
+            resp.request_focus();
+            ed.focus_requested = true;
+        }
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if escape {
+            cx.actions.push(GridAction::CancelEdit);
+        } else if resp.lost_focus() {
+            let ed = ed.clone();
+            commit(cx, &ed);
+        }
+        return;
+    }
+    let (shown, cut) = display_value(value);
+    let fill = fill_for(cx, owner, attr);
+    let resp = egui::Frame::new()
+        .fill(fill)
+        .inner_margin(egui::Margin::symmetric(3, 1))
+        .corner_radius(2)
+        .show(ui, |ui| {
+            let text = if shown.is_empty() {
+                RichText::new("·").color(Color32::from_rgb(0xc0, 0xc8, 0xd0))
+            } else {
+                RichText::new(shown).color(SYN_TEXT)
+            };
+            ui.add(egui::Label::new(text).sense(Sense::click()).selectable(false))
+        })
+        .inner;
+    let resp = if cut { resp.on_hover_text(value) } else { resp };
+    if resp.double_clicked() {
+        start_edit(cx, key, target, value.to_string());
+    } else if resp.clicked() {
+        cx.actions.push(GridAction::Select(owner, attr));
+    }
+}
+
+fn start_edit(cx: &mut Cx, key: String, target: EditTarget, value: String) {
+    if !cx.editable {
+        cx.actions.push(GridAction::Error("Corrige primero los errores del texto para poder editar.".into()));
+        return;
+    }
+    cx.actions.push(GridAction::StartEdit(CellEdit { key, target, buffer: value, focus_requested: false }));
+}
+
+fn commit(cx: &mut Cx, ed: &CellEdit) {
+    let (doc, src) = (cx.doc, cx.source);
+    let v = ed.buffer.as_str();
+    let check_name = |cx: &mut Cx| -> bool {
+        if edit::is_valid_name(v) {
+            true
+        } else {
+            cx.actions.push(GridAction::Error(format!("«{v}» no es un nombre XML válido.")));
+            cx.actions.push(GridAction::CancelEdit);
+            false
+        }
+    };
+    let patches = match &ed.target {
+        EditTarget::AttrValue(el, i) => {
+            if doc.node(*el).attributes[*i].value == v {
+                cx.actions.push(GridAction::CancelEdit);
+                return;
+            }
+            vec![edit::set_attribute_value(src, doc, *el, *i, v)]
+        }
+        EditTarget::AttrName(el, i) => {
+            if doc.node(*el).attributes[*i].name.display() == v || !check_name(cx) {
+                cx.actions.push(GridAction::CancelEdit);
+                return;
+            }
+            vec![edit::rename_attribute(doc, *el, *i, v)]
+        }
+        EditTarget::ElementText(el) => {
+            if doc.simple_text(*el) == v {
+                cx.actions.push(GridAction::CancelEdit);
+                return;
+            }
+            edit::set_element_text(doc, *el, v).into_iter().collect()
+        }
+        EditTarget::NodeText(id) => {
+            if doc.node(*id).text == v {
+                cx.actions.push(GridAction::CancelEdit);
+                return;
+            }
+            edit::set_node_text(doc, *id, v).into_iter().collect()
+        }
+        EditTarget::ElementName(el) => {
+            if doc.node(*el).name.display() == v || !check_name(cx) {
+                cx.actions.push(GridAction::CancelEdit);
+                return;
+            }
+            edit::rename_element(src, doc, *el, v)
+        }
+    };
+    cx.actions.push(GridAction::Patch(patches));
+}
+
+/// Nombre libre para un atributo nuevo.
+fn free_attr_name(doc: &Document, el: NodeId) -> String {
+    let n = doc.node(el);
+    (1..)
+        .map(|i| if i == 1 { "atributo".to_string() } else { format!("atributo{i}") })
+        .find(|name| !n.attributes.iter().any(|a| a.name.display() == *name))
+        .unwrap()
+}
+
+fn element_menu(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId) {
+    let (doc, src) = (cx.doc, cx.source);
+    ui.set_min_width(190.0);
+    ui.add_enabled_ui(cx.editable, |ui| {
+        if ui.button("Cambiar nombre").clicked() {
+            let key = format!("{}#nombre", cx.keys[el]);
+            start_edit(cx, key, EditTarget::ElementName(el), doc.node(el).name.display());
+            ui.close();
+        }
+        if ui.button("Añadir atributo").clicked() {
+            let name = free_attr_name(doc, el);
+            cx.actions.push(GridAction::Patch(vec![edit::add_attribute(doc, el, &name, "")]));
+            ui.close();
+        }
+        if ui.button("Añadir elemento hijo").clicked() {
+            cx.actions.push(GridAction::Patch(vec![edit::add_child_element(src, doc, el, "elemento")]));
+            ui.close();
+        }
+        if doc.node(el).parent.is_some_and(|p| doc.node(p).is_element()) {
+            if ui.button("Insertar elemento detrás").clicked() {
+                cx.actions.push(GridAction::Patch(vec![edit::add_sibling_after(src, doc, el, "elemento")]));
+                ui.close();
+            }
+            if ui.button("Duplicar").clicked() {
+                cx.actions.push(GridAction::Patch(vec![edit::duplicate_node(src, doc, el)]));
+                ui.close();
+            }
+        }
+    });
+    ui.separator();
+    if ui.button("Copiar XPath").clicked() {
+        cx.actions.push(GridAction::CopyText(doc.xpath_of(el)));
+        ui.close();
+    }
+    if ui.button("Mostrar en el texto").clicked() {
+        cx.actions.push(GridAction::ShowInText(el));
+        ui.close();
+    }
+    if doc.node(el).parent.is_some_and(|p| doc.node(p).is_element()) {
+        ui.separator();
+        ui.add_enabled_ui(cx.editable, |ui| {
+            if ui.button(RichText::new("Eliminar").color(ERROR)).clicked() {
+                cx.actions.push(GridAction::Patch(vec![edit::delete_node(src, doc, el)]));
+                ui.close();
+            }
+        });
+    }
+}
+
+/// Celda con el nombre de un elemento (con triángulo, icono y menú contextual).
+fn element_name_cell(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId, depth: usize, expandable: bool, expanded: bool, suffix: Option<String>) {
+    let key = cx.keys[el].clone();
+    let name_key = format!("{key}#nombre");
+    top(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        if expandable {
+            if toggle(ui, expanded).clicked() {
+                cx.actions.push(GridAction::Toggle(key.clone(), depth));
+            }
+        } else {
+            spacer(ui);
+        }
+        icon(ui, Icon::Element);
+        if cx.editing.as_ref().is_some_and(|e| e.key == name_key) {
+            value_cell(ui, cx, name_key, EditTarget::ElementName(el), &cx.doc.node(el).name.display(), el, None);
+            return;
+        }
+        let fill = fill_for(cx, el, None);
+        let resp = egui::Frame::new()
+            .fill(fill)
+            .inner_margin(egui::Margin::symmetric(3, 1))
+            .corner_radius(2)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(cx.doc.node(el).name.display()).color(SYN_ELEMENT).strong())
+                        .sense(Sense::click())
+                        .selectable(false),
+                )
+            })
+            .inner;
+        if let Some(s) = suffix {
+            ui.label(RichText::new(s).color(MUTED).small());
+        }
+        if resp.double_clicked() {
+            if expandable {
+                cx.actions.push(GridAction::Toggle(key.clone(), depth));
+            } else {
+                start_edit(cx, name_key, EditTarget::ElementName(el), cx.doc.node(el).name.display());
+            }
+        } else if resp.clicked() {
+            cx.actions.push(GridAction::Select(el, None));
+        }
+        resp.context_menu(|ui| element_menu(ui, cx, el));
+    });
+}
+
+fn summary(doc: &Document, el: NodeId) -> String {
+    let n = doc.node(el);
+    let attrs = n.attributes.len();
+    let kids = doc.element_children(el).count();
+    let mut parts = Vec::new();
+    if attrs > 0 {
+        parts.push(if attrs == 1 { "1 atributo".to_string() } else { format!("{attrs} atributos") });
+    }
+    if kids > 0 {
+        parts.push(if kids == 1 { "1 elemento".to_string() } else { format!("{kids} elementos") });
+    }
+    if doc.is_simple_element(el) {
+        let (t, _) = display_value(&doc.simple_text(el));
+        if !t.is_empty() {
+            parts.push(format!("«{t}»"));
+        }
+    }
+    if parts.is_empty() {
+        "(vacío)".to_string()
+    } else {
+        parts.join(", ")
+    }
+}
+
+/// Una fila de cuadrícula para un elemento.
+fn element_row(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId, depth: usize) {
+    let n = cx.doc.node(el);
+    let simple = cx.doc.is_simple_element(el);
+    let expandable = !(simple && n.attributes.is_empty() && n.ns_decls.is_empty());
+    let key = cx.keys[el].clone();
+    let expanded = expandable && cx.st.is_expanded(&key, depth);
+    element_name_cell(ui, cx, el, depth, expandable, expanded, None);
+    if !expandable {
+        let v = cx.doc.simple_text(el);
+        value_cell(ui, cx, format!("{key}#texto"), EditTarget::ElementText(el), &v, el, None);
+    } else if expanded {
+        block(ui, &key, |ui| content_rows(ui, cx, el, depth));
+    } else {
+        top(ui, |ui| ui.label(RichText::new(summary(cx.doc, el)).color(MUTED).italics()));
+    }
+    ui.end_row();
+}
+
+/// Filas de contenido de un elemento: espacios de nombres, atributos, texto e hijos.
+fn content_rows(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId, depth: usize) {
+    let doc = cx.doc;
+    let n = doc.node(el);
+    let key = cx.keys[el].clone();
+    for d in &n.ns_decls {
+        top(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            spacer(ui);
+            icon(ui, Icon::Namespace);
+            let name = match &d.prefix {
+                Some(p) => format!("xmlns:{p}"),
+                None => "xmlns".to_string(),
+            };
+            ui.label(RichText::new(name).color(SYN_PI));
+        });
+        ui.label(RichText::new(&d.uri).color(MUTED));
+        ui.end_row();
+    }
+    for (i, a) in n.attributes.iter().enumerate() {
+        let akey = format!("{key}/@{}", a.name.display());
+        let name_key = format!("{akey}#nombre");
+        top(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            spacer(ui);
+            icon(ui, Icon::Attribute);
+            if cx.editing.as_ref().is_some_and(|e| e.key == name_key) {
+                value_cell(ui, cx, name_key.clone(), EditTarget::AttrName(el, i), &a.name.display(), el, Some(i));
+                return;
+            }
+            let fill = fill_for(cx, el, Some(i));
+            let resp = egui::Frame::new()
+                .fill(if fill == Color32::TRANSPARENT { GRID_ATTR_BG } else { fill })
+                .inner_margin(egui::Margin::symmetric(3, 1))
+                .corner_radius(2)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(a.name.display()).color(SYN_ATTR))
+                            .sense(Sense::click())
+                            .selectable(false),
+                    )
+                })
+                .inner;
+            if resp.double_clicked() {
+                start_edit(cx, name_key.clone(), EditTarget::AttrName(el, i), a.name.display());
+            } else if resp.clicked() {
+                cx.actions.push(GridAction::Select(el, Some(i)));
+            }
+            resp.context_menu(|ui| {
+                ui.add_enabled_ui(cx.editable, |ui| {
+                    if ui.button("Cambiar nombre").clicked() {
+                        start_edit(cx, name_key.clone(), EditTarget::AttrName(el, i), a.name.display());
+                        ui.close();
+                    }
+                    if ui.button(RichText::new("Eliminar atributo").color(ERROR)).clicked() {
+                        cx.actions.push(GridAction::Patch(vec![edit::delete_attribute(cx.source, doc, el, i)]));
+                        ui.close();
+                    }
+                });
+                if ui.button("Copiar XPath").clicked() {
+                    cx.actions.push(GridAction::CopyText(format!("{}/@{}", doc.xpath_of(el), a.name.display())));
+                    ui.close();
+                }
+            });
+        });
+        value_cell(ui, cx, akey, EditTarget::AttrValue(el, i), &a.value, el, Some(i));
+        ui.end_row();
+    }
+    if doc.is_simple_element(el) {
+        top(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            spacer(ui);
+            icon(ui, Icon::Text);
+        });
+        let v = doc.simple_text(el);
+        value_cell(ui, cx, format!("{key}#texto"), EditTarget::ElementText(el), &v, el, None);
+        ui.end_row();
+        return;
+    }
+    let kids: Vec<NodeId> = doc.significant_children(el).collect();
+    let mut i = 0;
+    while i < kids.len() {
+        let c = kids[i];
+        let cn = doc.node(c);
+        match cn.kind {
+            NodeKind::Element => {
+                let mut run = 1;
+                while i + run < kids.len() && doc.node(kids[i + run]).is_element() && doc.node(kids[i + run]).name == cn.name {
+                    run += 1;
+                }
+                if run >= 2 {
+                    group_row(ui, cx, &kids[i..i + run], depth + 1);
+                } else {
+                    element_row(ui, cx, c, depth + 1);
+                }
+                i += run;
+            }
+            NodeKind::Text => {
+                top(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    spacer(ui);
+                    icon(ui, Icon::Text);
+                });
+                let tkey = cx.keys[c].clone();
+                value_cell(ui, cx, tkey, EditTarget::NodeText(c), &cn.text, c, None);
+                ui.end_row();
+                i += 1;
+            }
+            _ => {
+                other_row(ui, cx, c);
+                i += 1;
+            }
+        }
+    }
+}
+
+/// Fila para comentarios e instrucciones de procesamiento.
+fn other_row(ui: &mut egui::Ui, cx: &mut Cx, id: NodeId) {
+    let n = cx.doc.node(id);
+    top(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        spacer(ui);
+        if n.kind == NodeKind::Comment {
+            icon(ui, Icon::Comment);
+        } else {
+            icon(ui, Icon::Pi);
+            ui.label(RichText::new(&n.name.local).color(SYN_PI));
+        }
+    });
+    let key = cx.keys[id].clone();
+    value_cell(ui, cx, key, EditTarget::NodeText(id), &n.text.clone(), id, None);
+    ui.end_row();
+}
+
+#[derive(Clone, PartialEq)]
+enum Col {
+    Attr(QName),
+    Text,
+    Child(QName),
+}
+
+/// Fila para un grupo de elementos hermanos repetidos.
+fn group_row(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize) {
+    let first = items[0];
+    let gkey = format!("{}#grupo", cx.keys[first]);
+    let expanded = cx.st.is_expanded(&gkey, depth);
+    let as_list = cx.st.as_list.contains(&gkey);
+    top(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        if toggle(ui, expanded).clicked() {
+            cx.actions.push(GridAction::Toggle(gkey.clone(), depth));
+        }
+        icon(ui, Icon::Table);
+        let resp = ui.add(
+            egui::Label::new(RichText::new(cx.doc.node(first).name.display()).color(SYN_ELEMENT).strong())
+                .sense(Sense::click())
+                .selectable(false),
+        );
+        ui.label(RichText::new(format!("({})", items.len())).color(MUTED));
+        if resp.double_clicked() {
+            cx.actions.push(GridAction::Toggle(gkey.clone(), depth));
+        }
+        resp.context_menu(|ui| {
+            let label = if as_list { "Mostrar como tabla" } else { "Mostrar como lista" };
+            if ui.button(label).clicked() {
+                cx.actions.push(GridAction::ToggleList(gkey.clone()));
+                ui.close();
+            }
+        });
+    });
+    if !expanded {
+        ui.label(RichText::new(format!("{} elementos", items.len())).color(MUTED).italics());
+    } else if as_list {
+        block(ui, &gkey, |ui| {
+            for &it in items {
+                element_row(ui, cx, it, depth);
+            }
+        });
+    } else {
+        table(ui, cx, items, depth, &gkey);
+    }
+    ui.end_row();
+}
+
+fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &str) {
+    let doc = cx.doc;
+    let mut cols: Vec<Col> = Vec::new();
+    let mut child_cols: Vec<Col> = Vec::new();
+    let mut text_col = false;
+    for &it in items {
+        for a in &doc.node(it).attributes {
+            let c = Col::Attr(a.name.clone());
+            if !cols.contains(&c) {
+                cols.push(c);
+            }
+        }
+        if doc.is_simple_element(it) {
+            text_col = true;
+        }
+        for c in doc.element_children(it) {
+            let col = Col::Child(doc.node(c).name.clone());
+            if !child_cols.contains(&col) {
+                child_cols.push(col);
+            }
+        }
+    }
+    if text_col {
+        cols.push(Col::Text);
+    }
+    cols.extend(child_cols);
+
+    egui::Frame::new()
+        .stroke(Stroke::new(1.0, GRID_BORDER))
+        .fill(GRID_CELL_BG)
+        .inner_margin(egui::Margin::same(2))
+        .corner_radius(2)
+        .show(ui, |ui| {
+            egui::Grid::new((gkey, "tabla"))
+                .num_columns(cols.len() + 1)
+                .striped(true)
+                .spacing(egui::vec2(10.0, 3.0))
+                .min_row_height(20.0)
+                .show(ui, |ui| {
+                    // Cabecera
+                    ui.label("");
+                    for c in &cols {
+                        let text = match c {
+                            Col::Attr(q) => RichText::new(format!("= {}", q.display())).color(SYN_ATTR),
+                            Col::Text => RichText::new("Abc").color(SYN_TEXT),
+                            Col::Child(q) => RichText::new(format!("‹› {}", q.display())).color(SYN_ELEMENT),
+                        };
+                        egui::Frame::new()
+                            .fill(GRID_TABLE_HEADER)
+                            .inner_margin(egui::Margin::symmetric(4, 1))
+                            .corner_radius(2)
+                            .show(ui, |ui| ui.label(text.strong()));
+                    }
+                    ui.end_row();
+                    for (row, &it) in items.iter().enumerate().take(MAX_TABLE_ROWS) {
+                        let fill = fill_for(cx, it, None);
+                        let resp = egui::Frame::new()
+                            .fill(if fill == Color32::TRANSPARENT { GRID_TABLE_HEADER } else { fill })
+                            .inner_margin(egui::Margin::symmetric(4, 1))
+                            .corner_radius(2)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(RichText::new((row + 1).to_string()).color(MUTED).monospace())
+                                        .sense(Sense::click())
+                                        .selectable(false),
+                                )
+                            })
+                            .inner;
+                        if resp.clicked() {
+                            cx.actions.push(GridAction::Select(it, None));
+                        }
+                        resp.context_menu(|ui| element_menu(ui, cx, it));
+                        for c in &cols {
+                            table_cell(ui, cx, it, c, depth);
+                        }
+                        ui.end_row();
+                    }
+                    if items.len() > MAX_TABLE_ROWS {
+                        ui.label("");
+                        ui.label(
+                            RichText::new(format!("… y {} filas más", items.len() - MAX_TABLE_ROWS))
+                                .color(MUTED)
+                                .italics(),
+                        );
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
+fn table_cell(ui: &mut egui::Ui, cx: &mut Cx, it: NodeId, col: &Col, depth: usize) {
+    let doc = cx.doc;
+    let key = cx.keys[it].clone();
+    match col {
+        Col::Attr(q) => match doc.node(it).attributes.iter().position(|a| a.name == *q) {
+            Some(i) => {
+                let v = doc.node(it).attributes[i].value.clone();
+                value_cell(ui, cx, format!("{key}/@{}", q.display()), EditTarget::AttrValue(it, i), &v, it, Some(i));
+            }
+            None => {
+                ui.label("");
+            }
+        },
+        Col::Text => {
+            if doc.is_simple_element(it) {
+                let v = doc.simple_text(it);
+                value_cell(ui, cx, format!("{key}#texto"), EditTarget::ElementText(it), &v, it, None);
+            } else {
+                ui.label("");
+            }
+        }
+        Col::Child(q) => {
+            let cs: Vec<NodeId> = doc.element_children(it).filter(|&c| doc.node(c).name == *q).collect();
+            match cs.len() {
+                0 => {
+                    ui.label("");
+                }
+                1 if doc.is_simple_element(cs[0]) && doc.node(cs[0]).attributes.is_empty() => {
+                    let c = cs[0];
+                    let v = doc.simple_text(c);
+                    let ck = cx.keys[c].clone();
+                    value_cell(ui, cx, format!("{ck}#texto"), EditTarget::ElementText(c), &v, c, None);
+                }
+                1 => {
+                    let c = cs[0];
+                    let ck = cx.keys[c].clone();
+                    let expanded = cx.st.is_expanded(&ck, depth + 1);
+                    if expanded {
+                        top(ui, |ui| {
+                            if toggle(ui, true).clicked() {
+                                cx.actions.push(GridAction::Toggle(ck.clone(), depth + 1));
+                            }
+                            block(ui, &ck, |ui| content_rows(ui, cx, c, depth + 1));
+                        });
+                    } else {
+                        top(ui, |ui| {
+                            if toggle(ui, false).clicked() {
+                                cx.actions.push(GridAction::Toggle(ck.clone(), depth + 1));
+                            }
+                            ui.label(RichText::new(summary(doc, c)).color(MUTED).italics());
+                        });
+                    }
+                }
+                _ => {
+                    block(ui, (&key, q.display()), |ui| group_row(ui, cx, &cs, depth + 1));
+                }
+            }
+        }
+    }
+}

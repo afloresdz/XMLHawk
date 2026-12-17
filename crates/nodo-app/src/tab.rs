@@ -1,0 +1,428 @@
+//! Un documento abierto: texto, análisis, historial y estado de las vistas.
+
+use nodo_core::doc::{Document, NodeId, NodeKind, WellFormedError, ROOT};
+use nodo_core::edit::{self, Patch};
+use nodo_core::xpath::XPathItem;
+use nodo_core::xsd::Schema;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    Text,
+    Grid,
+    Schema,
+}
+
+/// Codificación con la que se leyó el archivo (y con la que se guardará).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Encoding {
+    Utf8 { bom: bool },
+    Utf16Le,
+    Utf16Be,
+    Latin1,
+}
+
+impl Encoding {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Encoding::Utf8 { bom: false } => "UTF-8",
+            Encoding::Utf8 { bom: true } => "UTF-8 con BOM",
+            Encoding::Utf16Le => "UTF-16 LE",
+            Encoding::Utf16Be => "UTF-16 BE",
+            Encoding::Latin1 => "ISO-8859-1",
+        }
+    }
+}
+
+pub fn decode(bytes: &[u8]) -> (String, Encoding) {
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return (String::from_utf8_lossy(rest).into_owned(), Encoding::Utf8 { bom: true });
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        return (String::from_utf16_lossy(&units), Encoding::Utf16Le);
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        return (String::from_utf16_lossy(&units), Encoding::Utf16Be);
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(s) => (s.to_string(), Encoding::Utf8 { bom: false }),
+        Err(_) => (bytes.iter().map(|&b| b as char).collect(), Encoding::Latin1),
+    }
+}
+
+pub fn encode(text: &str, enc: Encoding) -> Vec<u8> {
+    match enc {
+        Encoding::Utf8 { bom } => {
+            let mut v = if bom { vec![0xEF, 0xBB, 0xBF] } else { Vec::new() };
+            v.extend_from_slice(text.as_bytes());
+            v
+        }
+        Encoding::Utf16Le => {
+            let mut v = vec![0xFF, 0xFE];
+            for u in text.encode_utf16() {
+                v.extend_from_slice(&u.to_le_bytes());
+            }
+            v
+        }
+        Encoding::Utf16Be => {
+            let mut v = vec![0xFE, 0xFF];
+            for u in text.encode_utf16() {
+                v.extend_from_slice(&u.to_be_bytes());
+            }
+            v
+        }
+        Encoding::Latin1 => text.chars().map(|c| if (c as u32) < 256 { c as u8 } else { b'?' }).collect(),
+    }
+}
+
+/// Estado de la vista de cuadrícula.
+#[derive(Default)]
+pub struct GridState {
+    /// Claves expandidas explícitamente.
+    pub expanded: HashSet<String>,
+    /// Claves contraídas explícitamente (para las que se expanden por defecto).
+    pub collapsed: HashSet<String>,
+    /// Grupos repetidos que se muestran como lista en vez de tabla.
+    pub as_list: HashSet<String>,
+    pub editing: Option<CellEdit>,
+}
+
+impl GridState {
+    pub fn is_expanded(&self, key: &str, depth: usize) -> bool {
+        if self.collapsed.contains(key) {
+            return false;
+        }
+        depth <= 3 || self.expanded.contains(key)
+    }
+
+    pub fn toggle(&mut self, key: &str, depth: usize) {
+        if self.is_expanded(key, depth) {
+            self.expanded.remove(key);
+            self.collapsed.insert(key.to_string());
+        } else {
+            self.collapsed.remove(key);
+            self.expanded.insert(key.to_string());
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum EditTarget {
+    AttrValue(NodeId, usize),
+    AttrName(NodeId, usize),
+    ElementText(NodeId),
+    NodeText(NodeId),
+    ElementName(NodeId),
+}
+
+#[derive(Clone, Debug)]
+pub struct CellEdit {
+    pub key: String,
+    pub target: EditTarget,
+    pub buffer: String,
+    pub focus_requested: bool,
+}
+
+/// Estado de la vista de esquema.
+pub struct SchemaState {
+    pub schema: Schema,
+    pub root: Option<nodo_core::xsd::DNode>,
+    /// Qué componente se está mostrando: (tipo, índice).
+    pub showing: Option<(Component, usize)>,
+    /// Ruta (índices de hijo) de la caja seleccionada en el diagrama.
+    pub selected: Option<Vec<usize>>,
+    pub zoom: f32,
+    pub show_types: bool,
+    pub show_docs: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Component {
+    Element,
+    ComplexType,
+    SimpleType,
+    Group,
+    AttributeGroup,
+}
+
+/// Resultado de XPath guardado con el documento.
+pub struct XPathState {
+    pub expr: String,
+    pub result: Option<Result<Vec<XPathItem>, String>>,
+    pub default_ns: Option<String>,
+    pub elapsed_ms: f64,
+}
+
+pub struct DocTab {
+    pub id: u64,
+    pub path: Option<PathBuf>,
+    pub title: String,
+    pub source: String,
+    pub encoding: Encoding,
+    pub dirty: bool,
+    pub view: View,
+    /// Último análisis correcto (se conserva mientras el texto está mal formado).
+    pub doc: Option<Document>,
+    /// Claves estables de cada nodo del último análisis.
+    pub keys: Vec<String>,
+    pub error: Option<WellFormedError>,
+    /// `true` si `doc` corresponde al texto actual.
+    pub doc_current: bool,
+    pub version: u64,
+    undo: Vec<String>,
+    redo: Vec<String>,
+    shadow: String,
+    last_text_edit: Option<Instant>,
+    pub selected: Option<NodeId>,
+    pub selected_attr: Option<usize>,
+    pub grid: GridState,
+    pub schema: Option<SchemaState>,
+    pub xpath: XPathState,
+    /// Petición pendiente de mover el cursor de la vista de texto (rango en bytes).
+    pub pending_jump: Option<std::ops::Range<usize>>,
+    /// Posición del cursor en la vista de texto (bytes), para la barra de estado.
+    pub cursor: usize,
+}
+
+impl DocTab {
+    pub fn new(id: u64, title: String, source: String, path: Option<PathBuf>, encoding: Encoding) -> Self {
+        let mut t = DocTab {
+            id,
+            path,
+            title,
+            shadow: source.clone(),
+            source,
+            encoding,
+            dirty: false,
+            view: View::Grid,
+            doc: None,
+            keys: Vec::new(),
+            error: None,
+            doc_current: false,
+            version: 0,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_text_edit: None,
+            selected: None,
+            selected_attr: None,
+            grid: GridState::default(),
+            schema: None,
+            xpath: XPathState { expr: String::new(), result: None, default_ns: None, elapsed_ms: 0.0 },
+            pending_jump: None,
+            cursor: 0,
+        };
+        t.reparse();
+        if t.schema.is_some() {
+            t.view = View::Schema;
+        } else if t.doc.is_none() {
+            t.view = View::Text;
+        }
+        t
+    }
+
+    pub fn open(id: u64, path: &Path) -> std::io::Result<Self> {
+        let bytes = std::fs::read(path)?;
+        let (text, enc) = decode(&bytes);
+        let title = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok(DocTab::new(id, title, text, Some(path.to_path_buf()), enc))
+    }
+
+    pub fn save(&mut self) -> std::io::Result<()> {
+        if let Some(p) = &self.path {
+            std::fs::write(p, encode(&self.source, self.encoding))?;
+            self.dirty = false;
+        }
+        Ok(())
+    }
+
+    pub fn is_xsd(&self) -> bool {
+        self.schema.is_some()
+    }
+
+    /// Vuelve a analizar el texto y actualiza el modelo, el esquema y las claves.
+    pub fn reparse(&mut self) {
+        self.version += 1;
+        let selected_key = self.selected.and_then(|s| self.keys.get(s).cloned());
+        match Document::parse(&self.source) {
+            Ok(doc) => {
+                self.keys = stable_keys(&doc);
+                self.selected = selected_key.and_then(|k| self.keys.iter().position(|x| *x == k));
+                if self.selected.is_none() {
+                    self.selected_attr = None;
+                }
+                self.update_schema(&doc);
+                self.doc = Some(doc);
+                self.error = None;
+                self.doc_current = true;
+            }
+            Err(e) => {
+                self.error = Some(e);
+                self.doc_current = false;
+            }
+        }
+        // Los resultados de XPath apuntan a nodos del análisis anterior.
+        if self.doc_current {
+            self.xpath.result = None;
+        }
+    }
+
+    fn update_schema(&mut self, doc: &Document) {
+        match Schema::from_document(doc) {
+            Some(schema) => {
+                let prev = self.schema.take();
+                let mut st = SchemaState {
+                    schema,
+                    root: None,
+                    showing: None,
+                    selected: None,
+                    zoom: 1.0,
+                    show_types: true,
+                    show_docs: true,
+                };
+                if let Some(prev) = prev {
+                    st.zoom = prev.zoom;
+                    st.show_types = prev.show_types;
+                    st.show_docs = prev.show_docs;
+                    st.selected = prev.selected;
+                    if let Some((c, i)) = prev.showing {
+                        crate::schema_view::show_component(&mut st, c, i);
+                        if let (Some(old), Some(new)) = (prev.root.as_ref(), st.root.as_mut()) {
+                            crate::schema_view::restore_expansion(&st.schema, old, new);
+                        }
+                    }
+                }
+                if st.showing.is_none() && !st.schema.elements.is_empty() {
+                    crate::schema_view::show_component(&mut st, Component::Element, 0);
+                }
+                self.schema = Some(st);
+            }
+            None => self.schema = None,
+        }
+    }
+
+    /// Aplica parches desde las vistas gráficas (con deshacer).
+    pub fn apply_patches(&mut self, patches: Vec<Patch>) {
+        if patches.is_empty() {
+            return;
+        }
+        self.undo.push(self.source.clone());
+        self.redo.clear();
+        let first = edit::apply(&mut self.source, patches);
+        self.shadow = self.source.clone();
+        self.last_text_edit = None;
+        self.dirty = true;
+        self.grid.editing = None;
+        self.reparse();
+        if let Some(pos) = first {
+            self.cursor = pos;
+        }
+    }
+
+    /// Sustituye todo el texto (formatear, etc.) con deshacer.
+    pub fn replace_all(&mut self, text: String) {
+        if text == self.source {
+            return;
+        }
+        self.undo.push(std::mem::replace(&mut self.source, text));
+        self.redo.clear();
+        self.shadow = self.source.clone();
+        self.last_text_edit = None;
+        self.dirty = true;
+        self.reparse();
+    }
+
+    /// Llamar cuando el editor de texto ha cambiado `source`.
+    pub fn text_changed(&mut self) {
+        let now = Instant::now();
+        // Agrupar las pulsaciones seguidas en un único paso de deshacer.
+        let new_group = self.last_text_edit.map(|t| now.duration_since(t).as_secs_f32() > 1.0).unwrap_or(true);
+        if new_group {
+            self.undo.push(self.shadow.clone());
+            self.redo.clear();
+        }
+        self.last_text_edit = Some(now);
+        self.shadow = self.source.clone();
+        self.dirty = true;
+        self.reparse();
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn undo(&mut self) {
+        if let Some(prev) = self.undo.pop() {
+            self.redo.push(std::mem::replace(&mut self.source, prev));
+            self.after_history();
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if let Some(next) = self.redo.pop() {
+            self.undo.push(std::mem::replace(&mut self.source, next));
+            self.after_history();
+        }
+    }
+
+    fn after_history(&mut self) {
+        self.shadow = self.source.clone();
+        self.last_text_edit = None;
+        self.dirty = true;
+        self.grid.editing = None;
+        self.reparse();
+    }
+
+    /// Documento actual solo si corresponde al texto (para editar desde las vistas).
+    pub fn current_doc(&self) -> Option<&Document> {
+        if self.doc_current { self.doc.as_ref() } else { None }
+    }
+
+    pub fn select(&mut self, id: NodeId, jump: bool) {
+        self.selected = Some(id);
+        self.selected_attr = None;
+        if jump {
+            if let Some(d) = &self.doc {
+                let n = d.node(id);
+                let end = if n.is_element() { n.start_tag_end } else { n.range.end };
+                self.pending_jump = Some(n.range.start..end);
+            }
+        }
+    }
+
+    pub fn display_title(&self) -> String {
+        if self.dirty { format!("{} •", self.title) } else { self.title.clone() }
+    }
+}
+
+/// Claves estables al estilo XPath con posición en todos los pasos:
+/// `/catalogo[1]/libro[3]/@id`. No dependen de los espacios en blanco.
+pub fn stable_keys(doc: &Document) -> Vec<String> {
+    let mut keys = vec![String::new(); doc.nodes.len()];
+    fn walk(doc: &Document, id: NodeId, prefix: &str, keys: &mut Vec<String>) {
+        let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for &c in &doc.node(id).children {
+            let n = doc.node(c);
+            let step = match n.kind {
+                NodeKind::Element => n.name.display(),
+                NodeKind::Text => "text()".to_string(),
+                NodeKind::Comment => "comment()".to_string(),
+                NodeKind::Pi => "pi()".to_string(),
+                NodeKind::Root => continue,
+            };
+            let k = counts.entry(step.clone()).or_insert(0);
+            *k += 1;
+            keys[c] = format!("{prefix}/{step}[{k}]");
+            let p = keys[c].clone();
+            walk(doc, c, &p, keys);
+        }
+    }
+    walk(doc, ROOT, "", &mut keys);
+    keys
+}
