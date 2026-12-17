@@ -12,6 +12,8 @@
 //! `unique`), comprobación de derivaciones bloqueadas y XSD 1.1.
 
 use crate::doc::{Document, NodeId, NodeKind};
+use crate::i18n::{l, q};
+use crate::tr;
 use crate::xsd::*;
 use regex::Regex;
 use std::cell::RefCell;
@@ -40,18 +42,16 @@ pub fn validate(doc: &Document, schema: &Schema) -> Vec<Issue> {
         Some(decl) => v.element(root, decl, 0),
         None => {
             let msg = match schema.find_element(&n.name.local) {
-                Some(d) => format!(
-                    "El elemento raíz «{}» no está en el espacio de nombres del esquema: se esperaba {}",
+                Some(d) => tr!("El elemento raíz «{}» no está en el espacio de nombres del esquema: se esperaba {}", "The root element “{}” is not in the schema's namespace: expected {}",
                     n.name.display(),
                     ns_label(d.ns.as_deref())
                 ),
                 None => {
-                    let names: Vec<String> = schema.elements.iter().take(8).map(|e| format!("«{}»", e.name)).collect();
+                    let names: Vec<String> = schema.elements.iter().take(8).map(|e| q(&e.name)).collect();
                     if names.is_empty() {
-                        format!("El esquema no declara ningún elemento global; «{}» no se puede validar", n.name.display())
+                        tr!("El esquema no declara ningún elemento global; «{}» no se puede validar", "The schema declares no global elements; “{}” cannot be validated", n.name.display())
                     } else {
-                        format!(
-                            "El elemento raíz «{}» no está declarado en el esquema. Elementos globales: {}",
+                        tr!("El elemento raíz «{}» no está declarado en el esquema. Elementos globales: {}", "The root element “{}” is not declared in the schema. Global elements: {}",
                             n.name.display(),
                             names.join(", ")
                         )
@@ -66,8 +66,8 @@ pub fn validate(doc: &Document, schema: &Schema) -> Vec<Issue> {
 
 fn ns_label(ns: Option<&str>) -> String {
     match ns {
-        Some(u) => format!("«{u}»"),
-        None => "sin espacio de nombres".to_string(),
+        Some(u) => q(u),
+        None => l("sin espacio de nombres", "no namespace").to_string(),
     }
 }
 
@@ -159,7 +159,7 @@ impl<'a> V<'a> {
         let refs = std::mem::take(&mut self.idrefs);
         for (r, node, attr) in refs {
             if !self.ids.contains_key(&r) {
-                self.issue(node, attr, format!("La referencia «{r}» no corresponde a ningún ID del documento"));
+                self.issue(node, attr, tr!("La referencia «{r}» no corresponde a ningún ID del documento", "The reference “{r}” does not match any ID in the document"));
             }
         }
         self.issues
@@ -248,7 +248,7 @@ impl<'a> V<'a> {
                 return t;
             }
             if self.reported.insert(format!("tipo:{}", r.display)) {
-                self.issue(el, None, format!("El esquema usa el tipo «{}», que no está definido", r.display));
+                self.issue(el, None, tr!("El esquema usa el tipo «{}», que no está definido", "The schema uses the type “{}”, which is not defined", r.display));
             }
             return Ty::AnyType;
         }
@@ -283,7 +283,7 @@ impl<'a> V<'a> {
         }
         let name = self.name_of(el);
         if decl.is_abstract {
-            self.issue(el, None, format!("«{name}» está declarado como abstracto: usa uno de los elementos que lo sustituyen"));
+            self.issue(el, None, tr!("«{name}» está declarado como abstracto: usa uno de los elementos que lo sustituyen", "“{name}” is declared abstract: use one of the elements that substitute it"));
         }
         let mut ty = self.decl_type(decl, el);
         let mut has_xsi_type = false;
@@ -294,7 +294,7 @@ impl<'a> V<'a> {
                 Some(t) => ty = t,
                 None => {
                     let i = self.attr_index(el, XSI_NS, "type");
-                    self.issue(el, i, format!("xsi:type indica «{xt}», que no está definido en el esquema"));
+                    self.issue(el, i, tr!("xsi:type indica «{xt}», que no está definido en el esquema", "xsi:type refers to “{xt}”, which is not defined in the schema"));
                 }
             }
         }
@@ -302,9 +302,9 @@ impl<'a> V<'a> {
         if nil {
             if !decl.nillable {
                 let i = self.attr_index(el, XSI_NS, "nil");
-                self.issue(el, i, format!("«{name}» no admite xsi:nil (no está declarado como nillable)"));
+                self.issue(el, i, tr!("«{name}» no admite xsi:nil (no está declarado como nillable)", "“{name}” does not allow xsi:nil (it is not declared nillable)"));
             } else if self.doc.element_children(el).next().is_some() || !self.text_of(el).trim().is_empty() {
-                self.issue(el, None, format!("«{name}» tiene xsi:nil=\"true\" y por tanto debe estar vacío"));
+                self.issue(el, None, tr!("«{name}» tiene xsi:nil=\"true\" y por tanto debe estar vacío", "“{name}” has xsi:nil=\"true\" and must therefore be empty"));
             }
         }
         match ty {
@@ -313,11 +313,11 @@ impl<'a> V<'a> {
                 let n = self.doc.node(el);
                 for (i, a) in n.attributes.iter().enumerate() {
                     if a.name.ns.as_deref() != Some(XSI_NS) && a.name.ns.as_deref() != Some(XML_NS) {
-                        self.issue(el, Some(i), format!("«{name}» es de tipo simple y no admite atributos («{}»)", a.name.display()));
+                        self.issue(el, Some(i), tr!("«{name}» es de tipo simple y no admite atributos («{}»)", "“{name}” has a simple type and does not allow attributes (“{}”)", a.name.display()));
                     }
                 }
                 if let Some(c) = self.doc.element_children(el).next() {
-                    self.issue(c, None, format!("«{name}» es de tipo simple y no puede contener elementos"));
+                    self.issue(c, None, tr!("«{name}» es de tipo simple y no puede contener elementos", "“{name}” has a simple type and cannot contain elements"));
                 } else if !nil {
                     self.simple_value(el, None, st, decl, &name);
                 }
@@ -327,8 +327,7 @@ impl<'a> V<'a> {
                     self.issue(
                         el,
                         None,
-                        format!(
-                            "El tipo «{}» de «{name}» es abstracto: indica un tipo concreto con xsi:type",
+                        tr!("El tipo «{}» de «{name}» es abstracto: indica un tipo concreto con xsi:type", "The type “{}” of “{name}” is abstract: specify a concrete type with xsi:type",
                             ct.name.clone().unwrap_or_default()
                         ),
                     );
@@ -339,7 +338,7 @@ impl<'a> V<'a> {
                 }
                 if let Some(st) = self.simple_content_type(ct, 0) {
                     if let Some(c) = self.doc.element_children(el).next() {
-                        self.issue(c, None, format!("«{name}» solo admite texto, no elementos"));
+                        self.issue(c, None, tr!("«{name}» solo admite texto, no elementos", "“{name}” only allows text, not elements"));
                     } else {
                         self.simple_value(el, None, st, decl, &name);
                     }
@@ -350,7 +349,7 @@ impl<'a> V<'a> {
                 }
                 if !ct.mixed && !self.text_of(el).trim().is_empty() {
                     let t: String = self.text_of(el).trim().chars().take(30).collect();
-                    self.issue(el, None, format!("«{name}» solo admite elementos; sobra el texto «{t}»"));
+                    self.issue(el, None, tr!("«{name}» solo admite elementos; sobra el texto «{t}»", "“{name}” only allows elements; unexpected text “{t}”"));
                 }
                 let model = self.content_model(ct);
                 self.content(el, (*model).as_ref(), depth);
@@ -402,12 +401,12 @@ impl<'a> V<'a> {
         }
         if let Some(f) = &decl.fixed {
             if normalize(&text, Ws::Collapse) != normalize(f, Ws::Collapse) {
-                self.issue(el, attr, format!("«{name}» tiene un valor fijo «{f}» y contiene «{}»", text.trim()));
+                self.issue(el, attr, tr!("«{name}» tiene un valor fijo «{f}» y contiene «{}»", "“{name}” has the fixed value “{f}” but contains “{}”", text.trim()));
                 return;
             }
         }
         if let Err(e) = self.check_simple(st, &text, el, 0) {
-            self.issue(el, attr, format!("Valor no válido en «{name}»: {e}"));
+            self.issue(el, attr, tr!("Valor no válido en «{name}»: {e}", "Invalid value in “{name}”: {e}"));
         } else {
             self.track_ids(st, &text, el, attr);
         }
@@ -475,12 +474,12 @@ impl<'a> V<'a> {
             let found = decls.iter().find(|d| decl_local(d) == a.name.local && d.ns.as_deref() == ans);
             match found {
                 Some(d) if d.use_ == Use::Prohibited => {
-                    self.issue(el, Some(i), format!("El atributo «{}» está prohibido en «{name}»", a.name.display()));
+                    self.issue(el, Some(i), tr!("El atributo «{}» está prohibido en «{name}»", "The attribute “{}” is prohibited on “{name}”", a.name.display()));
                 }
                 Some(d) => {
                     if let Some(f) = &d.fixed {
                         if normalize(&a.value, Ws::Collapse) != normalize(f, Ws::Collapse) {
-                            self.issue(el, Some(i), format!("El atributo «{}» tiene el valor fijo «{f}»", a.name.display()));
+                            self.issue(el, Some(i), tr!("El atributo «{}» tiene el valor fijo «{f}»", "The attribute “{}” has the fixed value “{f}”", a.name.display()));
                             continue;
                         }
                     }
@@ -491,13 +490,13 @@ impl<'a> V<'a> {
                     };
                     if let Some(st) = st {
                         if let Err(e) = self.check_simple(st, &a.value, el, 0) {
-                            self.issue(el, Some(i), format!("Valor no válido en el atributo «{}»: {e}", a.name.display()));
+                            self.issue(el, Some(i), tr!("Valor no válido en el atributo «{}»: {e}", "Invalid value in the attribute “{}”: {e}", a.name.display()));
                         } else {
                             self.track_ids(st, &a.value, el, Some(i));
                         }
                     } else if let Some(r) = &d.type_ref {
                         if self.reported.insert(format!("tipo:{}", r.display)) {
-                            self.issue(el, Some(i), format!("El esquema usa el tipo «{}», que no está definido", r.display));
+                            self.issue(el, Some(i), tr!("El esquema usa el tipo «{}», que no está definido", "The schema uses the type “{}”, which is not defined", r.display));
                         }
                     }
                 }
@@ -507,15 +506,15 @@ impl<'a> V<'a> {
                     }
                     let allowed = wildcard.as_ref().is_some_and(|w| w.allows(ans));
                     if !allowed {
-                        let mut msg = format!("El atributo «{}» no está permitido en «{name}»", a.name.display());
+                        let mut msg = tr!("El atributo «{}» no está permitido en «{name}»", "The attribute “{}” is not allowed on “{name}”", a.name.display());
                         let names: Vec<String> = decls
                             .iter()
                             .filter(|d| d.use_ != Use::Prohibited)
                             .take(10)
-                            .map(|d| format!("«{}»", d.name))
+                            .map(|d| q(&d.name))
                             .collect();
                         if !names.is_empty() {
-                            msg.push_str(&format!(". Atributos posibles: {}", names.join(", ")));
+                            msg.push_str(&tr!(". Atributos posibles: {}", ". Allowed attributes: {}", names.join(", ")));
                         }
                         self.issue(el, Some(i), msg);
                     }
@@ -527,7 +526,7 @@ impl<'a> V<'a> {
                 let local = decl_local(d);
                 let present = attrs.iter().any(|a| a.name.local == local && a.name.ns.as_deref() == d.ns.as_deref());
                 if !present {
-                    self.issue(el, None, format!("Falta el atributo obligatorio «{}» en «{name}»", d.name));
+                    self.issue(el, None, tr!("Falta el atributo obligatorio «{}» en «{name}»", "The required attribute “{}” is missing on “{name}”", d.name));
                 }
             }
         }
@@ -544,7 +543,7 @@ impl<'a> V<'a> {
         let name = self.name_of(el);
         let Some(p) = model else {
             if let Some(&c) = kids.first() {
-                self.issue(c, None, format!("«{name}» debe estar vacío y contiene el elemento «{}»", self.name_of(c)));
+                self.issue(c, None, tr!("«{name}» debe estar vacío y contiene el elemento «{}»", "“{name}” must be empty but contains the element “{}”", self.name_of(c)));
             }
             return;
         };
@@ -568,10 +567,10 @@ impl<'a> V<'a> {
             let k = sim.max_pos.min(kids.len());
             let expected = sim.expected.get(&k).map(expected_list).unwrap_or_default();
             if k < kids.len() {
-                let msg = format!("No se esperaba el elemento «{}» aquí.{expected}", self.name_of(kids[k]));
+                let msg = tr!("No se esperaba el elemento «{}» aquí.{expected}", "The element “{}” is not expected here.{expected}", self.name_of(kids[k]));
                 self.issue(kids[k], None, msg);
             } else {
-                self.issue(el, None, format!("Al contenido de «{name}» le falta algún elemento.{expected}"));
+                self.issue(el, None, tr!("Al contenido de «{name}» le falta algún elemento.{expected}", "The content of “{name}” is incomplete.{expected}"));
             }
         }
 
@@ -591,7 +590,7 @@ impl<'a> V<'a> {
                     Process::Lax | Process::Strict => match schema.global_element(ns, names[i].1) {
                         Some(d) => self.element(c, d, depth + 1),
                         None if w.process == Process::Strict && structural_ok => {
-                            self.issue(c, None, format!("No hay ninguna declaración global para «{}» (comodín estricto)", self.name_of(c)));
+                            self.issue(c, None, tr!("No hay ninguna declaración global para «{}» (comodín estricto)", "There is no global declaration for “{}” (strict wildcard)", self.name_of(c)));
                         }
                         None => {}
                     },
@@ -610,7 +609,7 @@ impl<'a> V<'a> {
                 if let std::collections::hash_map::Entry::Vacant(e) = self.ids.entry(v.clone()) {
                     e.insert(el);
                 } else {
-                    self.issue(el, attr, format!("El ID «{v}» está repetido en el documento"));
+                    self.issue(el, attr, tr!("El ID «{v}» está repetido en el documento", "The ID “{v}” is duplicated in the document"));
                 }
             }
             Some("IDREF") => self.idrefs.push((value.trim().to_string(), el, attr)),
@@ -697,7 +696,7 @@ impl<'a> V<'a> {
                     if let Some(base) = self.base_of(u) {
                         self.check_simple(base, raw, ctx, depth + 1)?;
                     } else if let Some(b) = u.base.first() {
-                        return Err(format!("el tipo base «{}» no está definido", b.display));
+                        return Err(tr!("el tipo base «{}» no está definido", "the base type “{}” is not defined", b.display));
                     }
                     let ws = self.whitespace_of(st, 0);
                     let v = normalize(raw, ws);
@@ -708,7 +707,7 @@ impl<'a> V<'a> {
                     let item = self.base_of(u);
                     for tok in raw.split_whitespace() {
                         if let Some(it) = item {
-                            self.check_simple(it, tok, ctx, depth + 1).map_err(|e| format!("en el elemento de la lista «{tok}»: {e}"))?;
+                            self.check_simple(it, tok, ctx, depth + 1).map_err(|e| tr!("en el elemento de la lista «{tok}»: {e}", "in the list item “{tok}”: {e}"))?;
                         }
                     }
                     Ok(())
@@ -720,8 +719,8 @@ impl<'a> V<'a> {
                         Ok(())
                     } else {
                         let names: Vec<String> = u.base.iter().map(|b| b.display.clone()).collect();
-                        let names = if names.is_empty() { "tipos en línea".to_string() } else { names.join(", ") };
-                        Err(format!("«{}» no es válido para ninguno de los tipos de la unión ({names})", raw.trim()))
+                        let names = if names.is_empty() { l("tipos en línea", "inline types").to_string() } else { names.join(", ") };
+                        Err(tr!("«{}» no es válido para ninguno de los tipos de la unión ({names})", "“{}” is not valid for any of the union's member types ({names})", raw.trim()))
                     }
                 }
             },
@@ -752,15 +751,15 @@ impl<'a> V<'a> {
                 }
             }
             if any_compiled && !ok {
-                return Err(format!("«{v}» no cumple el patrón {}", patterns.join(" | ")));
+                return Err(tr!("«{v}» no cumple el patrón {}", "“{v}” does not match the pattern {}", patterns.join(" | ")));
             }
         }
         if !u.enumeration.is_empty() && !u.enumeration.iter().any(|e| same_value(prim, &normalize(e, ws), v)) {
-            let mut list: Vec<String> = u.enumeration.iter().take(12).map(|e| format!("«{e}»")).collect();
+            let mut list: Vec<String> = u.enumeration.iter().take(12).map(|e| q(e)).collect();
             if u.enumeration.len() > 12 {
                 list.push("…".into());
             }
-            return Err(format!("«{v}» no es uno de los valores permitidos: {}", list.join(", ")));
+            return Err(tr!("«{v}» no es uno de los valores permitidos: {}", "“{v}” is not one of the allowed values: {}", list.join(", ")));
         }
         for (f, fv) in &u.facets {
             let len = || -> usize {
@@ -775,26 +774,26 @@ impl<'a> V<'a> {
                     v.chars().count()
                 }
             };
-            let unit = if list { "elementos" } else { "caracteres" };
+            let unit = if list { l("elementos", "items") } else { l("caracteres", "characters") };
             match f.as_str() {
                 "length" => {
                     if let Ok(n) = fv.trim().parse::<usize>() {
                         if len() != n {
-                            return Err(format!("debe tener exactamente {n} {unit} y tiene {}", len()));
+                            return Err(tr!("debe tener exactamente {n} {unit} y tiene {}", "must have exactly {n} {unit} and has {}", len()));
                         }
                     }
                 }
                 "minLength" => {
                     if let Ok(n) = fv.trim().parse::<usize>() {
                         if len() < n {
-                            return Err(format!("debe tener al menos {n} {unit} y tiene {}", len()));
+                            return Err(tr!("debe tener al menos {n} {unit} y tiene {}", "must have at least {n} {unit} and has {}", len()));
                         }
                     }
                 }
                 "maxLength" => {
                     if let Ok(n) = fv.trim().parse::<usize>() {
                         if len() > n {
-                            return Err(format!("debe tener como mucho {n} {unit} y tiene {}", len()));
+                            return Err(tr!("debe tener como mucho {n} {unit} y tiene {}", "must have at most {n} {unit} and has {}", len()));
                         }
                     }
                 }
@@ -808,12 +807,12 @@ impl<'a> V<'a> {
                         };
                         if bad {
                             let what = match f.as_str() {
-                                "minInclusive" => format!("debe ser mayor o igual que {fv}"),
-                                "maxInclusive" => format!("debe ser menor o igual que {fv}"),
-                                "minExclusive" => format!("debe ser mayor que {fv}"),
-                                _ => format!("debe ser menor que {fv}"),
+                                "minInclusive" => tr!("debe ser mayor o igual que {fv}", "must be greater than or equal to {fv}"),
+                                "maxInclusive" => tr!("debe ser menor o igual que {fv}", "must be less than or equal to {fv}"),
+                                "minExclusive" => tr!("debe ser mayor que {fv}", "must be greater than {fv}"),
+                                _ => tr!("debe ser menor que {fv}", "must be less than {fv}"),
                             };
-                            return Err(format!("«{v}» {what}"));
+                            return Err(tr!("«{v}» {what}", "“{v}” {what}"));
                         }
                     }
                 }
@@ -822,7 +821,7 @@ impl<'a> V<'a> {
                         let (int, frac) = digits(v);
                         let total = int.trim_start_matches('0').len() + frac.trim_end_matches('0').len();
                         if total > n {
-                            return Err(format!("«{v}» tiene más de {n} dígitos"));
+                            return Err(tr!("«{v}» tiene más de {n} dígitos", "“{v}” has more than {n} digits"));
                         }
                     }
                 }
@@ -830,7 +829,7 @@ impl<'a> V<'a> {
                     if let Ok(n) = fv.trim().parse::<usize>() {
                         let (_, frac) = digits(v);
                         if frac.trim_end_matches('0').len() > n {
-                            return Err(format!("«{v}» tiene más de {n} decimales"));
+                            return Err(tr!("«{v}» tiene más de {n} decimales", "“{v}” has more than {n} decimal places"));
                         }
                     }
                 }
@@ -858,10 +857,10 @@ fn expected_list(set: &BTreeSet<String>) -> String {
     if set.is_empty() {
         return String::new();
     }
-    let items: Vec<String> = set.iter().take(10).map(|s| format!("«{s}»")).collect();
+    let items: Vec<String> = set.iter().take(10).map(|s| q(s)).collect();
     let mut s = match items.len() {
-        1 => format!(" Se esperaba {}", items[0]),
-        _ => format!(" Se esperaba uno de: {}", items.join(", ")),
+        1 => tr!(" Se esperaba {}", " Expected {}", items[0]),
+        _ => tr!(" Se esperaba uno de: {}", " Expected one of: {}", items.join(", ")),
     };
     if set.len() > 10 {
         s.push_str(", …");
@@ -978,7 +977,7 @@ impl Sim<'_> {
             }
             Particle::Any { wildcard, .. } => {
                 for &pos in starts {
-                    self.expected.entry(pos).or_default().insert("cualquier elemento".into());
+                    self.expected.entry(pos).or_default().insert(l("cualquier elemento", "any element").into());
                     if pos < n && wildcard.allows(self.names[pos].0) {
                         out.insert(pos + 1);
                         self.max_pos = self.max_pos.max(pos + 1);
@@ -1215,74 +1214,74 @@ fn duration_ok(v: &str) -> bool {
 
 /// Comprueba un valor (ya normalizado) contra un tipo predefinido.
 fn check_builtin(name: &str, v: &str, doc: &Document, ctx: NodeId) -> Result<(), String> {
-    let bad = |what: &str| Err(format!("«{v}» no es {what}"));
+    let bad = |what: &str| Err(tr!("«{v}» no es {what}", "“{v}” is not {what}"));
     let int_range = |lo: i128, hi: i128, what: &str| -> Result<(), String> {
         if !is_integer(v) {
-            return Err(format!("«{v}» no es {what}"));
+            return Err(tr!("«{v}» no es {what}", "“{v}” is not {what}"));
         }
         match v.trim_start_matches('+').parse::<i128>() {
             Ok(n) if n >= lo && n <= hi => Ok(()),
-            _ => Err(format!("«{v}» no es {what} (fuera de rango)")),
+            _ => Err(tr!("«{v}» no es {what} (fuera de rango)", "“{v}” is not {what} (out of range)")),
         }
     };
     match name {
         "string" | "anySimpleType" | "anyType" | "anyURI" | "anyAtomicType" => Ok(()),
         "normalizedString" => {
-            if v.contains(['\t', '\n', '\r']) { bad("una cadena normalizada (sin tabuladores ni saltos de línea)") } else { Ok(()) }
+            if v.contains(['\t', '\n', '\r']) { bad(l("una cadena normalizada (sin tabuladores ni saltos de línea)", "a normalized string (no tabs or line breaks)")) } else { Ok(()) }
         }
         "token" => Ok(()),
         "boolean" => {
-            if matches!(v, "true" | "false" | "1" | "0") { Ok(()) } else { bad("un valor lógico (true, false, 1 o 0)") }
+            if matches!(v, "true" | "false" | "1" | "0") { Ok(()) } else { bad(l("un valor lógico (true, false, 1 o 0)", "a boolean (true, false, 1 or 0)")) }
         }
         "decimal" => {
-            if is_decimal(v) { Ok(()) } else { bad("un número decimal") }
+            if is_decimal(v) { Ok(()) } else { bad(l("un número decimal", "a decimal number")) }
         }
         "integer" => {
-            if is_integer(v) { Ok(()) } else { bad("un número entero") }
+            if is_integer(v) { Ok(()) } else { bad(l("un número entero", "an integer")) }
         }
-        "nonNegativeInteger" => int_range(0, i128::MAX, "un entero mayor o igual que 0"),
-        "positiveInteger" => int_range(1, i128::MAX, "un entero mayor que 0"),
-        "nonPositiveInteger" => int_range(i128::MIN, 0, "un entero menor o igual que 0"),
-        "negativeInteger" => int_range(i128::MIN, -1, "un entero menor que 0"),
-        "long" => int_range(i64::MIN as i128, i64::MAX as i128, "un entero «long»"),
-        "int" => int_range(i32::MIN as i128, i32::MAX as i128, "un entero «int»"),
-        "short" => int_range(i16::MIN as i128, i16::MAX as i128, "un entero «short»"),
-        "byte" => int_range(i8::MIN as i128, i8::MAX as i128, "un entero «byte»"),
-        "unsignedLong" => int_range(0, u64::MAX as i128, "un entero sin signo «unsignedLong»"),
-        "unsignedInt" => int_range(0, u32::MAX as i128, "un entero sin signo «unsignedInt»"),
-        "unsignedShort" => int_range(0, u16::MAX as i128, "un entero sin signo «unsignedShort»"),
-        "unsignedByte" => int_range(0, u8::MAX as i128, "un entero sin signo «unsignedByte»"),
+        "nonNegativeInteger" => int_range(0, i128::MAX, l("un entero mayor o igual que 0", "an integer greater than or equal to 0")),
+        "positiveInteger" => int_range(1, i128::MAX, l("un entero mayor que 0", "an integer greater than 0")),
+        "nonPositiveInteger" => int_range(i128::MIN, 0, l("un entero menor o igual que 0", "an integer less than or equal to 0")),
+        "negativeInteger" => int_range(i128::MIN, -1, l("un entero menor que 0", "an integer less than 0")),
+        "long" => int_range(i64::MIN as i128, i64::MAX as i128, l("un entero «long»", "a “long” integer")),
+        "int" => int_range(i32::MIN as i128, i32::MAX as i128, l("un entero «int»", "an “int” integer")),
+        "short" => int_range(i16::MIN as i128, i16::MAX as i128, l("un entero «short»", "a “short” integer")),
+        "byte" => int_range(i8::MIN as i128, i8::MAX as i128, l("un entero «byte»", "a “byte” integer")),
+        "unsignedLong" => int_range(0, u64::MAX as i128, l("un entero sin signo «unsignedLong»", "an “unsignedLong” integer")),
+        "unsignedInt" => int_range(0, u32::MAX as i128, l("un entero sin signo «unsignedInt»", "an “unsignedInt” integer")),
+        "unsignedShort" => int_range(0, u16::MAX as i128, l("un entero sin signo «unsignedShort»", "an “unsignedShort” integer")),
+        "unsignedByte" => int_range(0, u8::MAX as i128, l("un entero sin signo «unsignedByte»", "an “unsignedByte” integer")),
         "float" | "double" => {
-            if parse_float(v).is_some() { Ok(()) } else { bad("un número en coma flotante") }
+            if parse_float(v).is_some() { Ok(()) } else { bad(l("un número en coma flotante", "a floating-point number")) }
         }
         "date" => {
             let (d, tz) = split_tz(v);
-            if date_ok(d) && tz_ok(tz) { Ok(()) } else { bad("una fecha (AAAA-MM-DD)") }
+            if date_ok(d) && tz_ok(tz) { Ok(()) } else { bad(l("una fecha (AAAA-MM-DD)", "a date (YYYY-MM-DD)")) }
         }
         "dateTime" | "dateTimeStamp" => {
             let (dt, tz) = split_tz(v);
             let ok = dt.split_once('T').is_some_and(|(d, t)| date_ok(d) && time_ok(t)) && tz_ok(tz);
-            if ok && (name == "dateTime" || !tz.is_empty()) { Ok(()) } else { bad("una fecha y hora (AAAA-MM-DDThh:mm:ss)") }
+            if ok && (name == "dateTime" || !tz.is_empty()) { Ok(()) } else { bad(l("una fecha y hora (AAAA-MM-DDThh:mm:ss)", "a date and time (YYYY-MM-DDThh:mm:ss)")) }
         }
         "time" => {
             let (t, tz) = split_tz(v);
-            if time_ok(t) && tz_ok(tz) { Ok(()) } else { bad("una hora (hh:mm:ss)") }
+            if time_ok(t) && tz_ok(tz) { Ok(()) } else { bad(l("una hora (hh:mm:ss)", "a time (hh:mm:ss)")) }
         }
         "gYear" => {
             let (y, tz) = split_tz(v);
-            if year_ok(y).is_some() && tz_ok(tz) { Ok(()) } else { bad("un año (AAAA)") }
+            if year_ok(y).is_some() && tz_ok(tz) { Ok(()) } else { bad(l("un año (AAAA)", "a year (YYYY)")) }
         }
         "gYearMonth" => {
             let (ym, tz) = split_tz(v);
             let ok = ym.rsplit_once('-').is_some_and(|(y, m)| {
                 year_ok(y).is_some() && m.len() == 2 && is_digits(m) && (1..=12).contains(&m.parse::<u32>().unwrap_or(0))
             });
-            if ok && tz_ok(tz) { Ok(()) } else { bad("un año y mes (AAAA-MM)") }
+            if ok && tz_ok(tz) { Ok(()) } else { bad(l("un año y mes (AAAA-MM)", "a year and month (YYYY-MM)")) }
         }
         "gMonth" => {
             let (m, tz) = split_tz(v);
             let ok = m.strip_prefix("--").is_some_and(|m| m.len() == 2 && (1..=12).contains(&m.parse::<u32>().unwrap_or(0)));
-            if ok && tz_ok(tz) { Ok(()) } else { bad("un mes (--MM)") }
+            if ok && tz_ok(tz) { Ok(()) } else { bad(l("un mes (--MM)", "a month (--MM)")) }
         }
         "gMonthDay" => {
             let (md, tz) = split_tz(v);
@@ -1291,45 +1290,45 @@ fn check_builtin(name: &str, v: &str, doc: &Document, ctx: NodeId) -> Result<(),
                 let d: u32 = d.parse().unwrap_or(0);
                 (1..=12).contains(&m) && d >= 1 && d <= days_in_month(2000, m)
             });
-            if ok && tz_ok(tz) { Ok(()) } else { bad("un mes y día (--MM-DD)") }
+            if ok && tz_ok(tz) { Ok(()) } else { bad(l("un mes y día (--MM-DD)", "a month and day (--MM-DD)")) }
         }
         "gDay" => {
             let (d, tz) = split_tz(v);
             let ok = d.strip_prefix("---").is_some_and(|d| d.len() == 2 && (1..=31).contains(&d.parse::<u32>().unwrap_or(0)));
-            if ok && tz_ok(tz) { Ok(()) } else { bad("un día (---DD)") }
+            if ok && tz_ok(tz) { Ok(()) } else { bad(l("un día (---DD)", "a day (---DD)")) }
         }
         "duration" => {
-            if duration_ok(v) { Ok(()) } else { bad("una duración (p. ej. P1Y2M3DT4H5M6S)") }
+            if duration_ok(v) { Ok(()) } else { bad(l("una duración (p. ej. P1Y2M3DT4H5M6S)", "a duration (e.g. P1Y2M3DT4H5M6S)")) }
         }
         "hexBinary" => {
-            if v.len().is_multiple_of(2) && v.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(()) } else { bad("un valor hexadecimal") }
+            if v.len().is_multiple_of(2) && v.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(()) } else { bad(l("un valor hexadecimal", "a hexadecimal value")) }
         }
         "base64Binary" => {
             let s: String = v.chars().filter(|c| !c.is_whitespace()).collect();
             let ok = s.len().is_multiple_of(4) && s.trim_end_matches('=').chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/') && s.len() - s.trim_end_matches('=').len() <= 2;
-            if ok { Ok(()) } else { bad("un valor en base64") }
+            if ok { Ok(()) } else { bad(l("un valor en base64", "a base64 value")) }
         }
         "language" => {
             let ok = !v.is_empty()
                 && v.split('-').enumerate().all(|(i, p)| {
                     !p.is_empty() && p.len() <= 8 && if i == 0 { p.chars().all(|c| c.is_ascii_alphabetic()) } else { p.chars().all(|c| c.is_ascii_alphanumeric()) }
                 });
-            if ok { Ok(()) } else { bad("un código de idioma (p. ej. es, en-GB)") }
+            if ok { Ok(()) } else { bad(l("un código de idioma (p. ej. es, en-GB)", "a language code (e.g. es, en-GB)")) }
         }
         "Name" => {
-            if is_name(v) { Ok(()) } else { bad("un nombre XML válido") }
+            if is_name(v) { Ok(()) } else { bad(l("un nombre XML válido", "a valid XML name")) }
         }
         "NCName" | "ID" | "IDREF" | "ENTITY" => {
-            if is_ncname(v) { Ok(()) } else { bad("un nombre sin «:» válido (NCName)") }
+            if is_ncname(v) { Ok(()) } else { bad(l("un nombre sin «:» válido (NCName)", "a valid name without “:” (NCName)")) }
         }
         "NMTOKEN" => {
-            if !v.is_empty() && v.chars().all(|c| is_name_char(c) || c == ':') { Ok(()) } else { bad("un NMTOKEN") }
+            if !v.is_empty() && v.chars().all(|c| is_name_char(c) || c == ':') { Ok(()) } else { bad(l("un NMTOKEN", "an NMTOKEN")) }
         }
         "NMTOKENS" => {
-            if !v.is_empty() && v.split(' ').all(|t| !t.is_empty() && t.chars().all(|c| is_name_char(c) || c == ':')) { Ok(()) } else { bad("una lista de NMTOKEN") }
+            if !v.is_empty() && v.split(' ').all(|t| !t.is_empty() && t.chars().all(|c| is_name_char(c) || c == ':')) { Ok(()) } else { bad(l("una lista de NMTOKEN", "a list of NMTOKENs")) }
         }
         "IDREFS" | "ENTITIES" => {
-            if !v.is_empty() && v.split(' ').all(is_ncname) { Ok(()) } else { bad("una lista de nombres") }
+            if !v.is_empty() && v.split(' ').all(is_ncname) { Ok(()) } else { bad(l("una lista de nombres", "a list of names")) }
         }
         "QName" | "NOTATION" => {
             let (prefix, local) = match v.split_once(':') {
@@ -1337,11 +1336,11 @@ fn check_builtin(name: &str, v: &str, doc: &Document, ctx: NodeId) -> Result<(),
                 None => (None, v),
             };
             if !is_ncname(local) || prefix.is_some_and(|p| !is_ncname(p)) {
-                return bad("un nombre cualificado (prefijo:nombre)");
+                return bad(l("un nombre cualificado (prefijo:nombre)", "a qualified name (prefix:name)"));
             }
             if let Some(p) = prefix {
                 if p != "xml" && !doc.in_scope_namespaces(ctx).iter().any(|(q, _)| q.as_deref() == Some(p)) {
-                    return Err(format!("el prefijo «{p}» de «{v}» no está declarado"));
+                    return Err(tr!("el prefijo «{p}» de «{v}» no está declarado", "the prefix “{p}” of “{v}” is not declared"));
                 }
             }
             Ok(())
@@ -1513,10 +1512,10 @@ pub fn check_schema(main: &Schema, all: &Schema) -> Vec<SchemaIssue> {
     let check_type = |r: &Ref, node: NodeId, push: &mut dyn FnMut(NodeId, String)| {
         if r.builtin {
             if !is_known_builtin(&r.local) {
-                push(node, format!("«{}» no es un tipo predefinido de XML Schema", r.display));
+                push(node, tr!("«{}» no es un tipo predefinido de XML Schema", "“{}” is not a built-in XML Schema type", r.display));
             }
         } else if all.complex_by_ref(r).is_none() && all.simple_by_ref(r).is_none() {
-            push(node, format!("No se encuentra el tipo «{}»", r.display));
+            push(node, tr!("No se encuentra el tipo «{}»", "The type “{}” cannot be found", r.display));
         }
     };
     fn walk(p: &Particle, all: &Schema, push: &mut dyn FnMut(NodeId, String), check_type: &CheckType<'_>, depth: usize) {
@@ -1527,7 +1526,7 @@ pub fn check_schema(main: &Schema, all: &Schema) -> Vec<SchemaIssue> {
             Particle::Element(e) => {
                 if let Some(r) = &e.reference {
                     if all.element_by_ref(r).is_none() {
-                        push(e.node, format!("No se encuentra el elemento global «{}»", r.display));
+                        push(e.node, tr!("No se encuentra el elemento global «{}»", "The global element “{}” cannot be found", r.display));
                     }
                 }
                 elem_decl(e, all, push, check_type, depth);
@@ -1539,7 +1538,7 @@ pub fn check_schema(main: &Schema, all: &Schema) -> Vec<SchemaIssue> {
             }
             Particle::GroupRef { reference, node, .. } => {
                 if all.group_by_ref(reference).is_none() {
-                    push(*node, format!("No se encuentra el grupo «{}»", reference.display));
+                    push(*node, tr!("No se encuentra el grupo «{}»", "The group “{}” cannot be found", reference.display));
                 }
             }
             Particle::Any { .. } => {}
@@ -1551,7 +1550,7 @@ pub fn check_schema(main: &Schema, all: &Schema) -> Vec<SchemaIssue> {
         }
         if let Some(r) = &e.substitution_group {
             if all.element_by_ref(r).is_none() {
-                push(e.node, format!("No se encuentra la cabeza del grupo de sustitución «{}»", r.display));
+                push(e.node, tr!("No se encuentra la cabeza del grupo de sustitución «{}»", "The substitution group head “{}” cannot be found", r.display));
             }
         }
         match e.inline.as_deref() {
@@ -1566,7 +1565,7 @@ pub fn check_schema(main: &Schema, all: &Schema) -> Vec<SchemaIssue> {
                 AttrUse::Attribute(a) => {
                     if let Some(r) = &a.reference {
                         if all.attribute_by_ref(r).is_none() && r.ns.as_deref() != Some(XML_NS) {
-                            push(a.node, format!("No se encuentra el atributo global «{}»", r.display));
+                            push(a.node, tr!("No se encuentra el atributo global «{}»", "The global attribute “{}” cannot be found", r.display));
                         }
                     }
                     if let Some(r) = &a.type_ref {
@@ -1578,7 +1577,7 @@ pub fn check_schema(main: &Schema, all: &Schema) -> Vec<SchemaIssue> {
                 }
                 AttrUse::GroupRef(r) => {
                     if all.attribute_group_by_ref(r).is_none() {
-                        push(owner, format!("No se encuentra el grupo de atributos «{}»", r.display));
+                        push(owner, tr!("No se encuentra el grupo de atributos «{}»", "The attribute group “{}” cannot be found", r.display));
                     }
                 }
                 AttrUse::Any(_) => {}
@@ -1606,7 +1605,7 @@ pub fn check_schema(main: &Schema, all: &Schema) -> Vec<SchemaIssue> {
         }
         for (f, v) in &s.facets {
             if f == "pattern" && Regex::new(&xsd_regex_to_rust(v)).is_err() {
-                push(s.node, format!("El patrón «{v}» no es una expresión regular válida (o usa algo aún no admitido)"));
+                push(s.node, tr!("El patrón «{v}» no es una expresión regular válida (o usa algo aún no admitido)", "The pattern “{v}” is not a valid regular expression (or uses something not supported yet)"));
             }
         }
     }
@@ -1638,14 +1637,14 @@ pub fn check_schema(main: &Schema, all: &Schema) -> Vec<SchemaIssue> {
     let comps = main
         .elements
         .iter()
-        .map(|e| ("elemento", e.name.clone(), e.node))
-        .chain(main.complex_types.iter().filter_map(|t| t.name.clone().map(|n| ("tipo", n, t.node))))
-        .chain(main.simple_types.iter().filter_map(|t| t.name.clone().map(|n| ("tipo", n, t.node))))
-        .chain(main.groups.iter().map(|g| ("grupo", g.name.clone(), g.node)))
-        .chain(main.attribute_groups.iter().map(|g| ("grupo de atributos", g.name.clone(), g.node)));
+        .map(|e| (l("elemento", "element"), e.name.clone(), e.node))
+        .chain(main.complex_types.iter().filter_map(|t| t.name.clone().map(|n| (l("tipo", "type"), n, t.node))))
+        .chain(main.simple_types.iter().filter_map(|t| t.name.clone().map(|n| (l("tipo", "type"), n, t.node))))
+        .chain(main.groups.iter().map(|g| (l("grupo", "group"), g.name.clone(), g.node)))
+        .chain(main.attribute_groups.iter().map(|g| (l("grupo de atributos", "attribute group"), g.name.clone(), g.node)));
     for (kind, name, node) in comps {
         if !seen.insert((kind.to_string(), name.clone())) {
-            push(node, format!("Hay dos componentes globales ({kind}) llamados «{name}»"));
+            push(node, tr!("Hay dos componentes globales ({kind}) llamados «{name}»", "There are two global components ({kind}) named “{name}”"));
         }
     }
     out
@@ -1764,6 +1763,16 @@ mod tests {
         assert!(e.contains("El ID «a» está repetido"), "{e}");
         assert!(e.contains("«b» no corresponde a ningún ID"), "{e}");
         assert!(e.contains("«2023-02-29» no es una fecha"), "{e}");
+    }
+
+    #[test]
+    fn messages_in_english() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let xml = CAT_XML.replace("moneda=\"USD\"", "moneda=\"YEN\"").replace("<titulo>Ciencia Abierta</titulo>", "");
+        let all = run(CAT_XSD, &xml).join("\n");
+        crate::i18n::set_lang(crate::i18n::Lang::Es);
+        assert!(all.contains("“YEN” is not one of the allowed values: “EUR”, “USD”, “GBP”"), "{all}");
+        assert!(all.contains("The element “numero” is not expected here. Expected “titulo”."), "{all}");
     }
 
     #[test]

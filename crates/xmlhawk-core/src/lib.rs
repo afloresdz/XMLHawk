@@ -10,6 +10,7 @@
 pub mod doc;
 pub mod edit;
 pub mod format;
+pub mod i18n;
 pub mod validate;
 pub mod xpath;
 pub mod xsd;

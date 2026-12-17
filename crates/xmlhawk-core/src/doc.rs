@@ -6,6 +6,8 @@
 //! pueden editar aplicando parches sobre esos rangos sin reformatear el resto
 //! del documento.
 
+use crate::i18n::l;
+use crate::tr;
 use std::ops::Range;
 
 pub type NodeId = usize;
@@ -537,19 +539,19 @@ fn translate_error(e: &roxmltree::Error) -> String {
     use roxmltree::Error as E;
     match e {
         E::UnexpectedCloseTag(expected, actual, _) => {
-            format!("Se esperaba la etiqueta de cierre </{expected}> pero se encontró </{actual}>")
+            tr!("Se esperaba la etiqueta de cierre </{expected}> pero se encontró </{actual}>", "Expected the closing tag </{expected}> but found </{actual}>")
         }
-        E::UnknownNamespace(prefix, _) => format!("El prefijo de espacio de nombres «{prefix}» no está declarado"),
-        E::DuplicatedNamespace(prefix, _) => format!("El espacio de nombres «{prefix}» está declarado dos veces"),
-        E::UnknownEntityReference(name, _) => format!("Referencia a entidad desconocida: &{name};"),
-        E::MalformedEntityReference(_) => "Referencia a entidad mal formada".to_string(),
-        E::EntityReferenceLoop(_) => "Bucle en las referencias a entidades".to_string(),
-        E::InvalidAttributeValue(_) => "Valor de atributo no válido (no puede contener «<»)".to_string(),
-        E::DuplicatedAttribute(name, _) => format!("El atributo «{name}» está repetido"),
-        E::NoRootNode => "El documento no tiene elemento raíz".to_string(),
-        E::UnclosedRootNode => "El elemento raíz no está cerrado".to_string(),
-        E::UnexpectedDeclaration(_) => "Declaración XML en una posición no permitida".to_string(),
-        E::InvalidElementNamePrefix(_) => "Los nombres de elemento no pueden usar el prefijo «xmlns»".to_string(),
+        E::UnknownNamespace(prefix, _) => tr!("El prefijo de espacio de nombres «{prefix}» no está declarado", "The namespace prefix “{prefix}” is not declared"),
+        E::DuplicatedNamespace(prefix, _) => tr!("El espacio de nombres «{prefix}» está declarado dos veces", "The namespace “{prefix}” is declared twice"),
+        E::UnknownEntityReference(name, _) => tr!("Referencia a entidad desconocida: &{name};", "Unknown entity reference: &{name};"),
+        E::MalformedEntityReference(_) => l("Referencia a entidad mal formada", "Malformed entity reference").to_string(),
+        E::EntityReferenceLoop(_) => l("Bucle en las referencias a entidades", "Entity reference loop").to_string(),
+        E::InvalidAttributeValue(_) => l("Valor de atributo no válido (no puede contener «<»)", "Invalid attribute value (it cannot contain “<”)").to_string(),
+        E::DuplicatedAttribute(name, _) => tr!("El atributo «{name}» está repetido", "The attribute “{name}” is duplicated"),
+        E::NoRootNode => l("El documento no tiene elemento raíz", "The document has no root element").to_string(),
+        E::UnclosedRootNode => l("El elemento raíz no está cerrado", "The root element is not closed").to_string(),
+        E::UnexpectedDeclaration(_) => l("Declaración XML en una posición no permitida", "XML declaration in a position where it is not allowed").to_string(),
+        E::InvalidElementNamePrefix(_) => l("Los nombres de elemento no pueden usar el prefijo «xmlns»", "Element names cannot use the “xmlns” prefix").to_string(),
         other => {
             // Mensaje original del analizador (en inglés), sin la posición, que ya mostramos aparte.
             let msg = other.to_string();

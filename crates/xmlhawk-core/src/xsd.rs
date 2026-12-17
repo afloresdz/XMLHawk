@@ -157,9 +157,9 @@ pub enum CompositorKind {
 impl CompositorKind {
     pub fn label(&self) -> &'static str {
         match self {
-            CompositorKind::Sequence => "secuencia",
-            CompositorKind::Choice => "elección",
-            CompositorKind::All => "todos",
+            CompositorKind::Sequence => crate::i18n::l("secuencia", "sequence"),
+            CompositorKind::Choice => crate::i18n::l("elección", "choice"),
+            CompositorKind::All => crate::i18n::l("todos", "all"),
         }
     }
 }

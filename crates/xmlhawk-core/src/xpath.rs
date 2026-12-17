@@ -4,6 +4,8 @@
 //! correspondencia entre nodos, para poder señalar los resultados en las
 //! vistas gráficas y en el texto.
 
+use crate::i18n::l;
+use crate::tr;
 use crate::doc::{Document, NodeId, NodeKind, ROOT};
 use std::collections::HashMap;
 use xee_xpath::context::StaticContextBuilder;
@@ -87,11 +89,11 @@ pub fn evaluate(doc: &Document, expr: &str) -> Result<XPathOutcome, String> {
                     });
                     match found {
                         Some((el, i)) => items.push(XPathItem::Attribute(el, i)),
-                        None => items.push(XPathItem::Value { text: a.value().to_string(), type_name: "atributo".into() }),
+                        None => items.push(XPathItem::Value { text: a.value().to_string(), type_name: l("atributo", "attribute").into() }),
                     }
                 } else {
                     let s = item.string_value(xot).unwrap_or_default();
-                    items.push(XPathItem::Value { text: s, type_name: "nodo".into() });
+                    items.push(XPathItem::Value { text: s, type_name: l("nodo", "node").into() });
                 }
             }
             Item::Atomic(ref a) => {
@@ -101,7 +103,7 @@ pub fn evaluate(doc: &Document, expr: &str) -> Result<XPathOutcome, String> {
                 items.push(XPathItem::Value { text, type_name: type_name(ty) });
             }
             Item::Function(_) => {
-                items.push(XPathItem::Value { text: "(función)".into(), type_name: "función".into() })
+                items.push(XPathItem::Value { text: l("(función)", "(function)").into(), type_name: l("función", "function").into() })
             }
         }
     }
@@ -125,7 +127,7 @@ fn describe(e: &xee_xpath::error::Error, expr: &str) -> String {
         let r = span.range();
         if r.start < expr.len() {
             let end = r.end.min(expr.len()).max(r.start);
-            msg.push_str(&format!(" — en «{}» (posición {})", &expr[r.start..end], r.start + 1));
+            msg.push_str(&tr!(" — en «{}» (posición {})", " — at “{}” (position {})", &expr[r.start..end], r.start + 1));
         }
     }
     msg

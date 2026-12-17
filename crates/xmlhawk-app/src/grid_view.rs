@@ -7,6 +7,8 @@
 //! - Doble clic sobre un valor o un nombre para editarlo. Clic derecho para
 //!   añadir, duplicar o eliminar nodos.
 
+use xmlhawk_core::i18n::l;
+use xmlhawk_core::tr;
 use crate::tab::{CellEdit, DocTab, EditTarget, GridState};
 use crate::theme::{with_icon, *};
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
@@ -50,8 +52,8 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Vec<GridAction> {
     let Some(doc) = tab.doc.as_ref() else {
         ui.add_space(20.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("El documento no está bien formado.").color(c().error).size(15.0));
-            ui.label("Corrige el error en la vista de texto para ver la cuadrícula.");
+            ui.label(RichText::new(l("El documento no está bien formado.", "The document is not well-formed.")).color(c().error).size(15.0));
+            ui.label(l("Corrige el error en la vista de texto para ver la cuadrícula.", "Fix the error in the text view to see the grid."));
         });
         return Vec::new();
     };
@@ -76,7 +78,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Vec<GridAction> {
         egui::Frame::new().fill(c().banner_warn_bg).inner_margin(6).show(ui, |ui| {
             ui.colored_label(
                 c().warn,
-                "⚠ El texto tiene errores. Se muestra la última versión correcta, en solo lectura.",
+                l("⚠ El texto tiene errores. Se muestra la última versión correcta, en solo lectura.", "⚠ The text has errors. Showing the last correct version, read-only."),
             );
         });
     }
@@ -298,7 +300,7 @@ fn value_cell_inner(ui: &mut egui::Ui, cx: &mut Cx, key: String, target: EditTar
 
 fn start_edit(cx: &mut Cx, key: String, target: EditTarget, value: String) {
     if !cx.editable {
-        cx.actions.push(GridAction::Error("Corrige primero los errores del texto para poder editar.".into()));
+        cx.actions.push(GridAction::Error(l("Corrige primero los errores del texto para poder editar.", "Fix the errors in the text first to be able to edit.").into()));
         return;
     }
     cx.actions.push(GridAction::StartEdit(CellEdit { key, target, buffer: value, focus_requested: false }));
@@ -311,7 +313,7 @@ fn commit(cx: &mut Cx, ed: &CellEdit) {
         if edit::is_valid_name(v) {
             true
         } else {
-            cx.actions.push(GridAction::Error(format!("«{v}» no es un nombre XML válido.")));
+            cx.actions.push(GridAction::Error(tr!("«{v}» no es un nombre XML válido.", "“{v}” is not a valid XML name.")));
             cx.actions.push(GridAction::CancelEdit);
             false
         }
@@ -360,7 +362,10 @@ fn commit(cx: &mut Cx, ed: &CellEdit) {
 fn free_attr_name(doc: &Document, el: NodeId) -> String {
     let n = doc.node(el);
     (1..)
-        .map(|i| if i == 1 { "atributo".to_string() } else { format!("atributo{i}") })
+        .map(|i| {
+            let base = l("atributo", "attribute");
+            if i == 1 { base.to_string() } else { format!("{base}{i}") }
+        })
         .find(|name| !n.attributes.iter().any(|a| a.name.display() == *name))
         .unwrap()
 }
@@ -369,44 +374,44 @@ fn element_menu(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId) {
     let (doc, src) = (cx.doc, cx.source);
     ui.set_min_width(190.0);
     ui.add_enabled_ui(cx.editable, |ui| {
-        if ui.button(with_icon(icon::EDIT, "Cambiar nombre")).clicked() {
+        if ui.button(with_icon(icon::EDIT, l("Cambiar nombre", "Rename"))).clicked() {
             let key = format!("{}#nombre", cx.keys[el]);
             start_edit(cx, key, EditTarget::ElementName(el), doc.node(el).name.display());
             ui.close();
         }
-        if ui.button(with_icon(icon::PLUS, "Añadir atributo")).clicked() {
+        if ui.button(with_icon(icon::PLUS, l("Añadir atributo", "Add attribute"))).clicked() {
             let name = free_attr_name(doc, el);
             cx.actions.push(GridAction::Patch(vec![edit::add_attribute(doc, el, &name, "")]));
             ui.close();
         }
-        if ui.button(with_icon(icon::PLUS, "Añadir elemento hijo")).clicked() {
-            cx.actions.push(GridAction::Patch(vec![edit::add_child_element(src, doc, el, "elemento")]));
+        if ui.button(with_icon(icon::PLUS, l("Añadir elemento hijo", "Add child element"))).clicked() {
+            cx.actions.push(GridAction::Patch(vec![edit::add_child_element(src, doc, el, l("elemento", "element"))]));
             ui.close();
         }
         if doc.node(el).parent.is_some_and(|p| doc.node(p).is_element()) {
-            if ui.button(with_icon(icon::PLUS, "Insertar elemento detrás")).clicked() {
-                cx.actions.push(GridAction::Patch(vec![edit::add_sibling_after(src, doc, el, "elemento")]));
+            if ui.button(with_icon(icon::PLUS, l("Insertar elemento detrás", "Insert element after"))).clicked() {
+                cx.actions.push(GridAction::Patch(vec![edit::add_sibling_after(src, doc, el, l("elemento", "element"))]));
                 ui.close();
             }
-            if ui.button(with_icon(icon::COPY, "Duplicar")).clicked() {
+            if ui.button(with_icon(icon::COPY, l("Duplicar", "Duplicate"))).clicked() {
                 cx.actions.push(GridAction::Patch(vec![edit::duplicate_node(src, doc, el)]));
                 ui.close();
             }
         }
     });
     ui.separator();
-    if ui.button("Copiar XPath").clicked() {
+    if ui.button(l("Copiar XPath", "Copy XPath")).clicked() {
         cx.actions.push(GridAction::CopyText(doc.xpath_of(el)));
         ui.close();
     }
-    if ui.button(with_icon(icon::EYE, "Mostrar en el texto")).clicked() {
+    if ui.button(with_icon(icon::EYE, l("Mostrar en el texto", "Show in text"))).clicked() {
         cx.actions.push(GridAction::ShowInText(el));
         ui.close();
     }
     if doc.node(el).parent.is_some_and(|p| doc.node(p).is_element()) {
         ui.separator();
         ui.add_enabled_ui(cx.editable, |ui| {
-            if ui.button(RichText::new(with_icon(icon::TRASH, "Eliminar")).color(c().error)).clicked() {
+            if ui.button(RichText::new(with_icon(icon::TRASH, l("Eliminar", "Delete"))).color(c().error)).clicked() {
                 cx.actions.push(GridAction::Patch(vec![edit::delete_node(src, doc, el)]));
                 ui.close();
             }
@@ -471,19 +476,19 @@ fn summary(doc: &Document, el: NodeId) -> String {
     let kids = doc.element_children(el).count();
     let mut parts = Vec::new();
     if attrs > 0 {
-        parts.push(if attrs == 1 { "1 atributo".to_string() } else { format!("{attrs} atributos") });
+        parts.push(if attrs == 1 { l("1 atributo", "1 attribute").to_string() } else { tr!("{attrs} atributos", "{attrs} attributes") });
     }
     if kids > 0 {
-        parts.push(if kids == 1 { "1 elemento".to_string() } else { format!("{kids} elementos") });
+        parts.push(if kids == 1 { l("1 elemento", "1 element").to_string() } else { tr!("{kids} elementos", "{kids} elements") });
     }
     if doc.is_simple_element(el) {
         let (t, _) = display_value(&doc.simple_text(el));
         if !t.is_empty() {
-            parts.push(format!("«{t}»"));
+            parts.push(xmlhawk_core::i18n::q(&t));
         }
     }
     if parts.is_empty() {
-        "(vacío)".to_string()
+        l("(vacío)", "(empty)").to_string()
     } else {
         parts.join(", ")
     }
@@ -558,16 +563,16 @@ fn content_rows(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId, depth: usize) {
             }
             resp.context_menu(|ui| {
                 ui.add_enabled_ui(cx.editable, |ui| {
-                    if ui.button("Cambiar nombre").clicked() {
+                    if ui.button(l("Cambiar nombre", "Rename")).clicked() {
                         start_edit(cx, name_key.clone(), EditTarget::AttrName(el, i), a.name.display());
                         ui.close();
                     }
-                    if ui.button(RichText::new(with_icon(icon::TRASH, "Eliminar atributo")).color(c().error)).clicked() {
+                    if ui.button(RichText::new(with_icon(icon::TRASH, l("Eliminar atributo", "Delete attribute"))).color(c().error)).clicked() {
                         cx.actions.push(GridAction::Patch(vec![edit::delete_attribute(cx.source, doc, el, i)]));
                         ui.close();
                     }
                 });
-                if ui.button("Copiar XPath").clicked() {
+                if ui.button(l("Copiar XPath", "Copy XPath")).clicked() {
                     cx.actions.push(GridAction::CopyText(format!("{}/@{}", doc.xpath_of(el), a.name.display())));
                     ui.close();
                 }
@@ -671,7 +676,7 @@ fn group_row(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize) {
             cx.actions.push(GridAction::Toggle(gkey.clone(), depth));
         }
         resp.context_menu(|ui| {
-            let label = if as_list { "Mostrar como tabla" } else { "Mostrar como lista" };
+            let label = if as_list { l("Mostrar como tabla", "Show as table") } else { l("Mostrar como lista", "Show as list") };
             if ui.button(label).clicked() {
                 cx.actions.push(GridAction::ToggleList(gkey.clone()));
                 ui.close();
@@ -679,7 +684,7 @@ fn group_row(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize) {
         });
     });
     if !expanded {
-        ui.label(RichText::new(format!("{} elementos", items.len())).color(c().muted).italics());
+        ui.label(RichText::new(tr!("{} elementos", "{} elements", items.len())).color(c().muted).italics());
     } else if as_list {
         block(ui, &gkey, |ui| {
             for &it in items {
@@ -772,7 +777,7 @@ fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &
                     if items.len() > MAX_TABLE_ROWS {
                         ui.label("");
                         ui.label(
-                            RichText::new(format!("… y {} filas más", items.len() - MAX_TABLE_ROWS))
+                            RichText::new(tr!("… y {} filas más", "… and {} more rows", items.len() - MAX_TABLE_ROWS))
                                 .color(c().muted)
                                 .italics(),
                         );

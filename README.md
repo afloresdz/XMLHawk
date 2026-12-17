@@ -1,108 +1,112 @@
 # XMLHawk
 
+**English** | [Español](README.es.md)
+
 **Structure without limits.** — *The open-source XML workbench.*
 
-XMLHawk es un editor XML de escritorio escrito en Rust. Su objetivo es ofrecer una
-alternativa libre a los editores XML comerciales con vista gráfica: ver y editar
-documentos como tablas anidadas y explorar esquemas XSD como diagramas.
+XMLHawk is a desktop XML editor written in Rust. It aims to be a free, open-source
+alternative to commercial graphical XML editors: view and edit documents as nested
+tables and explore XSD schemas as diagrams.
 
-> Proyecto en fase inicial (MVP).
+> Early-stage project (MVP).
 
-![Vista de cuadrícula](docs/capturas/cuadricula.png)
+![Grid view](docs/screenshots/grid.png)
 
-![Diagrama de un esquema XSD](docs/capturas/diagrama-esquema.png)
+![XSD schema diagram](docs/screenshots/schema-diagram.png)
 
-![Validación con el esquema: error marcado en la tabla y en el panel](docs/capturas/validacion.png)
+![Schema validation: the error is marked in the table and listed in the panel](docs/screenshots/validation.png)
 
 <details>
-<summary>Más capturas: vista de texto y tema claro</summary>
+<summary>More screenshots: text view and light theme</summary>
 
-![Vista de texto](docs/capturas/texto.png)
+![Text view](docs/screenshots/text.png)
 
-![Tema claro](docs/capturas/tema-claro.png)
+![Light theme](docs/screenshots/light-theme.png)
 
 </details>
 
-## Qué hace ya
+## Features
 
-**Vista de cuadrícula**
-- El documento como bloques anidados: nombre a la izquierda, contenido a la derecha.
-- Los elementos hermanos repetidos (p. ej. varios `<libro>`) se muestran como una
-  **tabla**: una fila por elemento y una columna por atributo o hijo.
-- **Doble clic** para editar valores, textos y nombres.
-- **Clic derecho**: añadir atributo, añadir hijo, insertar detrás, duplicar,
-  eliminar, copiar XPath.
-- Las ediciones se aplican como parches sobre el texto: se respetan la sangría,
-  las comillas y los comentarios del archivo original.
+**Grid view**
+- The document as nested blocks: name on the left, content on the right.
+- Repeated sibling elements (e.g. several `<book>`) are shown as a **table**: one
+  row per element and one column per attribute or child.
+- **Double-click** to edit values, text and names.
+- **Right-click**: add attribute, add child, insert after, duplicate, delete,
+  copy XPath.
+- Edits are applied as patches to the text: the original indentation, quotes and
+  comments are preserved.
 
-**Vista de esquema (XSD)**
-- Lista de componentes globales: elementos, tipos complejos y simples, grupos y
-  grupos de atributos.
-- Diagrama del modelo de contenido: secuencias, elecciones, `all`, cardinalidad
-  (`0..∞`), opcionales con borde discontinuo, repetibles con caja apilada,
-  atributos, documentación y herencia por extensión.
-- Expansión bajo demanda (con detección de recursión), «Expandir todo» y zoom
-  (Ctrl + rueda).
+**Schema view (XSD)**
+- List of global components: elements, complex and simple types, groups and
+  attribute groups.
+- Content model diagram: sequences, choices, `all`, cardinality (`0..∞`),
+  optional items with a dashed border, repeatable items with a stacked box,
+  attributes, documentation and inheritance by extension.
+- On-demand expansion (with recursion detection), "Expand all" and zoom
+  (Ctrl + wheel).
 
-**Validación XSD (F8)**
-- Valida el documento contra el esquema que indica (`xsi:noNamespaceSchemaLocation`
-  o `xsi:schemaLocation`), cargando también sus `xs:include` y `xs:import` locales.
-- *XML → Asignar esquema…* elige un XSD y añade el atributo `xsi` al documento.
-- Modelos de contenido (secuencia, elección, `all`, grupos, `any`, grupos de
-  sustitución), atributos obligatorios/prohibidos/no permitidos, tipos simples
-  predefinidos, facetas (patrón, enumeración, longitudes, rangos, dígitos),
-  listas y uniones, `xsi:type`, `xsi:nil`, valores fijos e `ID`/`IDREF`.
-- Mensajes en castellano que dicen qué se esperaba en cada punto.
-- Los errores se marcan en la cuadrícula, en el texto y en el árbol, y se
-  **revalida al editar**.
-- En un XSD, F8 comprueba que todas sus referencias (tipos, grupos, elementos)
-  se resuelven.
-- Si un esquema está abierto en otra pestaña, se usa su versión sin guardar.
+**XSD validation (F8)**
+- Validates the document against the schema it references
+  (`xsi:noNamespaceSchemaLocation` or `xsi:schemaLocation`), also loading its
+  local `xs:include` and `xs:import`.
+- *XML → Assign schema…* picks an XSD and adds the `xsi` attribute to the document.
+- Content models (sequence, choice, `all`, groups, `any`, substitution groups),
+  required/prohibited/unexpected attributes, built-in simple types, facets
+  (pattern, enumeration, lengths, ranges, digits), lists and unions, `xsi:type`,
+  `xsi:nil`, fixed values and `ID`/`IDREF`.
+- Messages that say what was expected at each point.
+- Errors are marked in the grid, the text and the outline, and the document is
+  **revalidated as you edit**.
+- In an XSD, F8 checks that all its references (types, groups, elements) resolve.
+- If a schema is open in another tab, its unsaved version is used.
 
-**Vista de texto**
-- Resaltado de sintaxis, números de línea y marca del error en su posición.
-- Sincronizada con las demás vistas: al seleccionar un nodo se salta a su etiqueta.
+**Text view**
+- Syntax highlighting, line numbers and the error marked at its position.
+- In sync with the other views: selecting a node jumps to its tag.
 
-**Además**
-- Comprobación de buen formato (F7) con mensajes en castellano.
-- **XPath 3.1** (motor [xee](https://github.com/Paligo/xee)) con resaltado de
-  resultados en la cuadrícula y en el texto.
-- Formatear con sangría (Ctrl+Mayús+F) sin tocar el contenido mixto.
-- Deshacer/rehacer, varias pestañas, arrastrar y soltar archivos, archivos recientes.
-- Codificaciones UTF-8 (con o sin BOM), UTF-16 e ISO-8859-1; se guarda en la
-  misma codificación con la que se abrió.
-- Abrir el esquema asignado (`xsi:noNamespaceSchemaLocation` / `xsi:schemaLocation`).
+**Also**
+- User interface and messages in **English and Spanish** (*View → Language*);
+  the system language is used the first time.
+- Well-formedness check (F7).
+- **XPath 3.1** (powered by [xee](https://github.com/Paligo/xee)) with results
+  highlighted in the grid and in the text.
+- Pretty-print (Ctrl+Shift+F) without touching mixed content.
+- Undo/redo, multiple tabs, drag and drop, recent files.
+- UTF-8 (with or without BOM), UTF-16 and ISO-8859-1 encodings; files are saved
+  in the encoding they were opened with.
+- Open the assigned schema (`xsi:noNamespaceSchemaLocation` / `xsi:schemaLocation`).
 
-**Identidad visual**
-- Tema oscuro (por defecto) y claro, con la paleta de la marca; se cambia con el
-  botón del sol/luna o en *Vista → Tema oscuro*.
-- Inter para la interfaz, JetBrains Mono para el editor e iconos de Lucide.
-- Guía de marca en [`branding/BRAND.md`](branding/BRAND.md).
+**Visual identity**
+- Dark (default) and light themes with the brand palette; switch with the
+  sun/moon button or *View → Dark theme*.
+- Inter for the interface, JetBrains Mono for the editor and Lucide icons.
+- Brand guide in [`branding/BRAND.md`](branding/BRAND.md) (in Spanish).
 
-## Hoja de ruta
+## Roadmap
 
-1. Ayudantes de entrada: sugerir elementos y atributos válidos según el esquema.
-2. Mostrar en el diagrama los componentes de `xs:include` / `xs:import`.
-3. Validación: restricciones de identidad (`key`, `keyref`, `unique`) y esquemas
-   remotos (`http://`).
-4. XSLT y XQuery (xee para XSLT 3.0 cuando madure; Saxon como motor externo opcional).
-5. Buscar y reemplazar, comparar documentos, vista de cuadrícula virtualizada
-   para archivos muy grandes.
+1. Entry helpers: suggest the elements and attributes the schema allows.
+2. Show `xs:include` / `xs:import` components in the diagram.
+3. Validation: identity constraints (`key`, `keyref`, `unique`) and remote
+   schemas (`http://`).
+4. XSLT and XQuery (xee for XSLT 3.0 once it matures; Saxon as an optional
+   external engine).
+5. Find and replace, document comparison, virtualized grid view for very large files.
 
-## Compilar
+## Building
 
-Requiere [Rust](https://rustup.rs) estable.
+Requires stable [Rust](https://rustup.rs).
 
-### En Windows
+### On Windows
 
 ```bash
 cargo build --release
 ```
 
-El ejecutable queda en `target\release\xmlhawk.exe`. No necesita instalación ni
-DLL adicionales.
+The executable is `target\release\xmlhawk.exe`. It needs no installation and no
+extra DLLs.
 
-### Desde Linux para Windows (compilación cruzada)
+### From Linux to Windows (cross-compiling)
 
 ```bash
 sudo apt install gcc-mingw-w64-x86-64
@@ -110,47 +114,45 @@ rustup target add x86_64-pc-windows-gnu
 cargo build --release --target x86_64-pc-windows-gnu
 ```
 
-### En Linux
+### On Linux
 
 ```bash
 cargo run --release
 ```
 
-### Problemas con la tarjeta gráfica
+### Graphics problems
 
-XMLHawk usa `wgpu` (DirectX 12 / Vulkan). Si la ventana no se dibuja bien (por
-ejemplo en algunas máquinas virtuales o escritorios remotos), se puede forzar
-OpenGL:
+XMLHawk uses `wgpu` (DirectX 12 / Vulkan). If the window is not drawn correctly
+(for example in some virtual machines or remote desktops), you can force OpenGL:
 
 ```bash
 set XMLHAWK_RENDERER=glow
 xmlhawk.exe
 ```
 
-## Estructura
+## Project layout
 
 ```
 crates/
-  xmlhawk-core/   modelo del documento con posiciones, ediciones como parches,
-               formateo, XPath, modelo de esquemas XSD y validación (sin interfaz)
-  xmlhawk-app/    aplicación de escritorio (egui/eframe)
-samples/       ejemplos incluidos en el programa (catálogo XML y su XSD)
+  xmlhawk-core/   document model with positions, edits as patches, pretty-print,
+                  XPath, XSD schema model and validation (no UI)
+  xmlhawk-app/    desktop application (egui/eframe)
+samples/          samples bundled with the program (an XML catalog and its XSD)
 ```
 
-El texto es la única fuente de verdad: tras cada cambio se vuelve a analizar
-(con `roxmltree`) y cada nodo guarda su rango en el texto. Las vistas gráficas
-editan generando parches sobre esos rangos.
+The text is the single source of truth: after every change it is parsed again
+(with `roxmltree`) and every node keeps its range in the text. The graphical
+views edit by producing patches over those ranges.
 
-## Pruebas
+## Tests
 
 ```bash
 cargo test
 ```
 
-## Licencia
+## License
 
-MIT o Apache-2.0, a elección.
+MIT or Apache-2.0, at your option.
 
-Incluye las tipografías Inter (SIL OFL 1.1) y JetBrains Mono, y una selección
-de iconos de Lucide (ISC). Sus licencias están en
-`crates/xmlhawk-app/assets/fonts/`.
+Includes the Inter (SIL OFL 1.1) and JetBrains Mono typefaces and a selection of
+Lucide icons (ISC). Their licenses are in `crates/xmlhawk-app/assets/fonts/`.

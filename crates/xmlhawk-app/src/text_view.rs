@@ -8,11 +8,16 @@ use xmlhawk_core::xpath::XPathItem;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Galería de texto ya maquetada, para no repetir el trabajo en cada fotograma.
+/// Resaltado ya calculado, para no volver a analizar el texto en cada fotograma.
+///
+/// Se guarda la descripción del texto (con sus colores), no el texto ya
+/// maquetado: egui puede regenerar su atlas de glifos y un texto maquetado
+/// de un fotograma anterior apuntaría a glifos que ya no existen. egui tiene
+/// su propia caché de maquetación, que sí se invalida en ese caso.
 #[derive(Default)]
 pub struct HighlightCache {
     key: u64,
-    galley: Option<Arc<Galley>>,
+    job: Option<egui::text::LayoutJob>,
 }
 
 pub fn show(ui: &mut egui::Ui, tab: &mut DocTab, cache: &mut HighlightCache) {
@@ -32,17 +37,14 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab, cache: &mut HighlightCache) {
         text.hash(&mut h);
         overlays.hash(&mut h);
         ui.ctx().pixels_per_point().to_bits().hash(&mut h);
+        // Los colores dependen del tema: al cambiarlo hay que volver a maquetar.
+        theme::is_dark().hash(&mut h);
         let key = h.finish();
-        if cache.key == key {
-            if let Some(g) = &cache.galley {
-                return g.clone();
-            }
+        if cache.key != key || cache.job.is_none() {
+            cache.job = Some(highlight::layout_job(text, font.clone(), &overlays));
+            cache.key = key;
         }
-        let job = highlight::layout_job(text, font.clone(), &overlays);
-        let galley = ui.painter().layout_job(job);
-        cache.key = key;
-        cache.galley = Some(galley.clone());
-        galley
+        ui.painter().layout_job(cache.job.clone().unwrap_or_default())
     };
 
     let jump = tab.pending_jump.take();

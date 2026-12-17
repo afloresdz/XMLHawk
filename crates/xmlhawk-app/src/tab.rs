@@ -1,5 +1,6 @@
 //! Un documento abierto: texto, análisis, historial y estado de las vistas.
 
+use xmlhawk_core::i18n::l;
 use xmlhawk_core::doc::{Document, NodeId, NodeKind, WellFormedError, ROOT};
 use xmlhawk_core::edit::{self, Patch};
 use xmlhawk_core::xpath::XPathItem;
@@ -30,7 +31,7 @@ impl Encoding {
     pub fn label(&self) -> &'static str {
         match self {
             Encoding::Utf8 { bom: false } => "UTF-8",
-            Encoding::Utf8 { bom: true } => "UTF-8 con BOM",
+            Encoding::Utf8 { bom: true } => l("UTF-8 con BOM", "UTF-8 with BOM"),
             Encoding::Utf16Le => "UTF-16 LE",
             Encoding::Utf16Be => "UTF-16 BE",
             Encoding::Latin1 => "ISO-8859-1",

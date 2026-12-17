@@ -1,5 +1,6 @@
 //! Carga de esquemas para validar y asignación de un esquema a un documento.
 
+use xmlhawk_core::tr;
 use crate::samples;
 use crate::tab::decode;
 use std::collections::HashSet;
@@ -43,7 +44,7 @@ pub fn resolve_location(base: Option<&Source>, loc: &str) -> Result<Source, Stri
     let loc = loc.trim();
     let lower = loc.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
-        return Err(format!("No se descargan esquemas de Internet: {loc}"));
+        return Err(tr!("No se descargan esquemas de Internet: {loc}", "Schemas are not downloaded from the Internet: {loc}"));
     }
     let local = if let Some(rest) = loc.strip_prefix("file:///") {
         // file:///C:/dir/a.xsd en Windows, file:///home/a.xsd en Linux
@@ -65,9 +66,9 @@ pub fn resolve_location(base: Option<&Source>, loc: &str) -> Result<Source, Stri
             if samples::get(&name).is_some() {
                 Ok(Source::Sample(name))
             } else if base.is_none() {
-                Err(format!("Guarda el documento para poder resolver la ruta relativa «{loc}»"))
+                Err(tr!("Guarda el documento para poder resolver la ruta relativa «{loc}»", "Save the document to resolve the relative path “{loc}”"))
             } else {
-                Err(format!("No se encuentra «{loc}»"))
+                Err(tr!("No se encuentra «{loc}»", "“{loc}” not found"))
             }
         }
     }
@@ -88,7 +89,7 @@ impl Loaded {
         match self.files.len() {
             0 => String::new(),
             1 => self.files[0].clone(),
-            n => format!("{} y {} más", self.files[0], n - 1),
+            n => tr!("{} y {} más", "{} and {} more", self.files[0], n - 1),
         }
     }
 }
@@ -113,7 +114,7 @@ pub fn load(roots: Vec<(Source, Option<String>)>, open_text: &dyn Fn(&Path) -> O
                 None => match std::fs::read(p) {
                     Ok(bytes) => decode(&bytes).0,
                     Err(e) => {
-                        let msg = format!("No se puede leer el esquema {}: {e}", p.display());
+                        let msg = tr!("No se puede leer el esquema {}: {e}", "Cannot read the schema {}: {e}", p.display());
                         if is_root {
                             return Err(msg);
                         }
@@ -124,12 +125,11 @@ pub fn load(roots: Vec<(Source, Option<String>)>, open_text: &dyn Fn(&Path) -> O
             },
             Source::Sample(n) => match samples::get(n) {
                 Some(t) => t.to_string(),
-                None => return Err(format!("No se encuentra el esquema {n}")),
+                None => return Err(tr!("No se encuentra el esquema {n}", "Schema {n} not found")),
             },
         };
         let doc = Document::parse(&text).map_err(|e| {
-            format!(
-                "El esquema {} no está bien formado: {} (línea {}, columna {})",
+            tr!("El esquema {} no está bien formado: {} (línea {}, columna {})", "The schema {} is not well-formed: {} (line {}, column {})",
                 src.label(),
                 e.message,
                 e.pos.line,
@@ -137,7 +137,7 @@ pub fn load(roots: Vec<(Source, Option<String>)>, open_text: &dyn Fn(&Path) -> O
             )
         })?;
         let Some(schema) = Schema::from_document_with(&doc, chameleon) else {
-            return Err(format!("{} no es un esquema XSD (su raíz no es xs:schema)", src.label()));
+            return Err(tr!("{} no es un esquema XSD (su raíz no es xs:schema)", "{} is not an XSD schema (its root is not xs:schema)", src.label()));
         };
         for inc in &schema.includes {
             let Some(loc) = &inc.location else { continue };

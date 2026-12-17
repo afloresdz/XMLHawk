@@ -1,5 +1,7 @@
 //! Panel de estructura: árbol de elementos del documento.
 
+use xmlhawk_core::i18n::l;
+use xmlhawk_core::tr;
 use crate::tab::DocTab;
 use crate::theme::*;
 use eframe::egui::{self, collapsing_header::CollapsingState, RichText};
@@ -37,7 +39,7 @@ fn short(s: &str) -> String {
 /// Dibuja el árbol. Devuelve el elemento pulsado.
 pub fn show(ui: &mut egui::Ui, tab: &DocTab, reveal: bool) -> Option<NodeId> {
     let Some(doc) = tab.doc.as_ref() else {
-        ui.label(RichText::new("Sin estructura: el documento no está bien formado.").color(c().muted));
+        ui.label(RichText::new(l("Sin estructura: el documento no está bien formado.", "No outline: the document is not well-formed.")).color(c().muted));
         return None;
     };
     let root = doc.root_element()?;
@@ -100,7 +102,7 @@ fn node(ui: &mut egui::Ui, tab: &DocTab, doc: &Document, id: NodeId, depth: usiz
                 node(ui, tab, doc, k, depth + 1, reveal, clicked);
             }
             if kids.len() > MAX_CHILDREN {
-                ui.label(RichText::new(format!("… y {} más", kids.len() - MAX_CHILDREN)).color(c().muted));
+                ui.label(RichText::new(tr!("… y {} más", "… and {} more", kids.len() - MAX_CHILDREN)).color(c().muted));
             }
         });
 }
