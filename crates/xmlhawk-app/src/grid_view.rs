@@ -13,7 +13,7 @@ use eframe::egui::{self, Color32, RichText, Sense, Stroke};
 use xmlhawk_core::doc::{Document, NodeId, NodeKind, QName};
 use xmlhawk_core::edit::{self, Patch};
 use xmlhawk_core::xpath::XPathItem;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const MAX_TABLE_ROWS: usize = 400;
 
@@ -39,6 +39,9 @@ struct Cx<'a> {
     selected_attr: Option<usize>,
     matches: HashSet<NodeId>,
     attr_matches: HashSet<(NodeId, usize)>,
+    /// Errores de validación por nodo y por atributo.
+    invalid: HashMap<NodeId, Vec<String>>,
+    invalid_attrs: HashMap<(NodeId, usize), Vec<String>>,
     editable: bool,
     actions: Vec<GridAction>,
 }
@@ -77,7 +80,10 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Vec<GridAction> {
             );
         });
     }
+    let (invalid, invalid_attrs) = tab.validation.as_ref().map(|v| v.by_node()).unwrap_or_default();
     let mut cx = Cx {
+        invalid,
+        invalid_attrs,
         source: &tab.source,
         doc,
         keys: &tab.keys,
@@ -216,8 +222,14 @@ fn fill_for(cx: &Cx, id: NodeId, attr: Option<usize>) -> Color32 {
         Some(i) => cx.attr_matches.contains(&(id, i)),
         None => cx.matches.contains(&id),
     };
+    let invalid = match attr {
+        Some(i) => cx.invalid_attrs.contains_key(&(id, i)),
+        None => cx.invalid.contains_key(&id),
+    };
     if selected {
         BG_SELECTED_STRONG
+    } else if invalid {
+        BG_INVALID
     } else if matched {
         BG_MATCH
     } else {
@@ -268,6 +280,15 @@ fn value_cell_inner(ui: &mut egui::Ui, cx: &mut Cx, key: String, target: EditTar
         })
         .inner;
     let resp = if cut { resp.on_hover_text(value) } else { resp };
+    let problems = match attr {
+        Some(i) => cx.invalid_attrs.get(&(owner, i)),
+        None if matches!(target, EditTarget::ElementText(_)) => cx.invalid.get(&owner),
+        None => None,
+    };
+    let resp = match problems {
+        Some(p) => resp.on_hover_text(RichText::new(p.join("\n")).color(ERROR)),
+        None => resp,
+    };
     if resp.double_clicked() {
         start_edit(cx, key, target, value.to_string());
     } else if resp.clicked() {
@@ -427,6 +448,10 @@ fn element_name_cell(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId, depth: usize, e
         if let Some(s) = suffix {
             ui.label(RichText::new(s).color(MUTED).small());
         }
+        let resp = match cx.invalid.get(&el) {
+            Some(p) => resp.on_hover_text(RichText::new(p.join("\n")).color(ERROR)),
+            None => resp,
+        };
         if resp.double_clicked() {
             if expandable {
                 cx.actions.push(GridAction::Toggle(key.clone(), depth));

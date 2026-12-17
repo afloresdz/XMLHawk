@@ -66,7 +66,8 @@ pub fn show(ui: &mut egui::Ui, tab: &DocTab, reveal: bool) -> Option<NodeId> {
 fn node(ui: &mut egui::Ui, tab: &DocTab, doc: &Document, id: NodeId, depth: usize, reveal: bool, clicked: &mut Option<NodeId>) {
     let n = doc.node(id);
     let selected = tab.selected == Some(id);
-    let mut label = RichText::new(n.name.display()).color(SYN_ELEMENT);
+    let invalid = tab.validation.as_ref().is_some_and(|v| v.issues.iter().any(|i| i.node == id));
+    let mut label = RichText::new(n.name.display()).color(if invalid { ERROR } else { SYN_ELEMENT });
     if selected {
         label = label.strong();
     }

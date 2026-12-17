@@ -5,10 +5,12 @@
 //! - [`format`]: formateo con sangría.
 //! - [`xpath`]: evaluación de XPath 3.1.
 //! - [`xsd`]: modelo de esquemas XSD y árbol del diagrama.
+//! - [`validate`]: validación contra un esquema XSD.
 
 pub mod doc;
 pub mod edit;
 pub mod format;
+pub mod validate;
 pub mod xpath;
 pub mod xsd;
 

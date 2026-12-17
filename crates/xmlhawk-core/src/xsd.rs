@@ -57,6 +57,8 @@ pub struct Ref {
     pub local: String,
     /// `true` si es un tipo predefinido de XML Schema (`xs:string`, `xs:int`…).
     pub builtin: bool,
+    /// Espacio de nombres al que apunta el prefijo.
+    pub ns: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +75,9 @@ pub struct ElementDecl {
     pub nillable: bool,
     /// Declarado en el nivel superior del esquema.
     pub global: bool,
+    /// Espacio de nombres del elemento en los documentos (según `form`).
+    pub ns: Option<String>,
+    pub substitution_group: Option<Ref>,
     pub node: NodeId,
 }
 
@@ -100,7 +105,46 @@ pub struct ComplexType {
     pub simple_content: bool,
     pub is_abstract: bool,
     pub doc: Option<String>,
+    /// Facetas de `simpleContent/restriction`.
+    pub simple_restriction: Option<Box<SimpleType>>,
+    pub ns: Option<String>,
     pub node: NodeId,
+}
+
+/// Cómo se validan los nodos aceptados por un comodín.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Process {
+    #[default]
+    Strict,
+    Lax,
+    Skip,
+}
+
+/// Comodín `xs:any` / `xs:anyAttribute`.
+#[derive(Clone, Debug, Default)]
+pub struct Wildcard {
+    /// `##any`, `##other`, `##local`, `##targetNamespace` o una lista de URI.
+    pub namespace: String,
+    pub process: Process,
+    /// Espacio de nombres del esquema donde se declaró.
+    pub target_ns: Option<String>,
+}
+
+impl Wildcard {
+    /// ¿Acepta un nodo en este espacio de nombres?
+    pub fn allows(&self, ns: Option<&str>) -> bool {
+        let tns = self.target_ns.as_deref();
+        let ns_s = ns.unwrap_or("");
+        match self.namespace.trim() {
+            "" | "##any" => true,
+            "##other" => ns.is_some() && ns != tns,
+            list => list.split_whitespace().any(|t| match t {
+                "##local" => ns.is_none(),
+                "##targetNamespace" => ns == tns,
+                uri => uri == ns_s,
+            }),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,11 +165,12 @@ impl CompositorKind {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Particle {
     Element(ElementDecl),
     Compositor { kind: CompositorKind, occurs: Occurs, items: Vec<Particle>, node: NodeId },
     GroupRef { reference: Ref, occurs: Occurs, node: NodeId },
-    Any { occurs: Occurs, namespace: String, node: NodeId },
+    Any { occurs: Occurs, namespace: String, wildcard: Wildcard, node: NodeId },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +190,8 @@ pub struct AttributeDecl {
     pub default: Option<String>,
     pub fixed: Option<String>,
     pub doc: Option<String>,
+    /// Espacio de nombres del atributo en los documentos (según `form`).
+    pub ns: Option<String>,
     pub node: NodeId,
 }
 
@@ -153,7 +200,7 @@ pub struct AttributeDecl {
 pub enum AttrUse {
     Attribute(AttributeDecl),
     GroupRef(Ref),
-    Any,
+    Any(Wildcard),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,7 +219,10 @@ pub struct SimpleType {
     /// Facetas: `(nombre, valor)`, p. ej. `("maxLength", "20")`.
     pub facets: Vec<(String, String)>,
     pub enumeration: Vec<String>,
+    /// Tipos simples en línea: base de la restricción, tipo de la lista o miembros de la unión.
+    pub inline: Vec<SimpleType>,
     pub doc: Option<String>,
+    pub ns: Option<String>,
     pub node: NodeId,
 }
 
@@ -181,6 +231,7 @@ pub struct Group {
     pub name: String,
     pub content: Option<Particle>,
     pub doc: Option<String>,
+    pub ns: Option<String>,
     pub node: NodeId,
 }
 
@@ -189,6 +240,24 @@ pub struct AttributeGroup {
     pub name: String,
     pub attributes: Vec<AttrUse>,
     pub doc: Option<String>,
+    pub ns: Option<String>,
+    pub node: NodeId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IncludeKind {
+    Include,
+    Import,
+    Redefine,
+    Override,
+}
+
+/// Esquema incluido o importado.
+#[derive(Clone, Debug)]
+pub struct Include {
+    pub kind: IncludeKind,
+    pub location: Option<String>,
+    pub namespace: Option<String>,
     pub node: NodeId,
 }
 
@@ -202,8 +271,8 @@ pub struct Schema {
     pub groups: Vec<Group>,
     pub attribute_groups: Vec<AttributeGroup>,
     pub attributes: Vec<AttributeDecl>,
-    /// `schemaLocation` de `xs:include` / `xs:import`.
-    pub includes: Vec<String>,
+    /// `xs:include`, `xs:import`…
+    pub includes: Vec<Include>,
     pub doc: Option<String>,
 }
 
@@ -219,6 +288,9 @@ pub fn is_schema(doc: &Document) -> bool {
 
 struct Ctx<'a> {
     doc: &'a Document,
+    target_ns: Option<String>,
+    elem_qualified: bool,
+    attr_qualified: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -250,7 +322,7 @@ impl<'a> Ctx<'a> {
             .into_iter()
             .find(|(p, _)| *p == prefix)
             .map(|(_, u)| u);
-        Ref { display: value.to_string(), local, builtin: ns.as_deref() == Some(XSD_NS) }
+        Ref { display: value.trim().to_string(), local: local.trim().to_string(), builtin: ns.as_deref() == Some(XSD_NS), ns }
     }
 
     fn ref_attr(&self, id: NodeId, name: &str) -> Option<Ref> {
@@ -307,6 +379,13 @@ impl<'a> Ctx<'a> {
             }
         }
         let reference = self.ref_attr(id, "ref");
+        let global = self.doc.node(id).depth == 2;
+        let qualified = match self.attr(id, "form") {
+            Some("qualified") => true,
+            Some("unqualified") => false,
+            _ => self.elem_qualified,
+        };
+        let ns = if global || qualified { self.target_ns.clone() } else { None };
         ElementDecl {
             name: self
                 .attr(id, "name")
@@ -322,7 +401,9 @@ impl<'a> Ctx<'a> {
             fixed: self.attr(id, "fixed").map(str::to_string),
             is_abstract: self.attr(id, "abstract") == Some("true"),
             nillable: self.attr(id, "nillable") == Some("true"),
-            global: self.doc.node(id).depth == 2,
+            global,
+            ns,
+            substitution_group: self.ref_attr(id, "substitutionGroup"),
             node: id,
         }
     }
@@ -352,6 +433,7 @@ impl<'a> Ctx<'a> {
             "any" => Particle::Any {
                 occurs: self.occurs(id),
                 namespace: self.attr(id, "namespace").unwrap_or("##any").to_string(),
+                wildcard: self.wildcard(id),
                 node: id,
             },
             _ => return None,
@@ -368,15 +450,40 @@ impl<'a> Ctx<'a> {
                         out.push(AttrUse::GroupRef(r));
                     }
                 }
-                "anyAttribute" => out.push(AttrUse::Any),
+                "anyAttribute" => out.push(AttrUse::Any(self.wildcard(c))),
                 _ => {}
             }
         }
         out
     }
 
+    fn wildcard(&self, id: NodeId) -> Wildcard {
+        Wildcard {
+            namespace: self.attr(id, "namespace").unwrap_or("##any").to_string(),
+            process: match self.attr(id, "processContents") {
+                Some("lax") => Process::Lax,
+                Some("skip") => Process::Skip,
+                _ => Process::Strict,
+            },
+            target_ns: self.target_ns.clone(),
+        }
+    }
+
     fn attribute(&self, id: NodeId) -> AttributeDecl {
         let reference = self.ref_attr(id, "ref");
+        let global = self.doc.node(id).depth == 2;
+        let qualified = match self.attr(id, "form") {
+            Some("qualified") => true,
+            Some("unqualified") => false,
+            _ => self.attr_qualified,
+        };
+        let ns = if let Some(r) = &reference {
+            r.ns.clone()
+        } else if global || qualified {
+            self.target_ns.clone()
+        } else {
+            None
+        };
         AttributeDecl {
             name: self
                 .attr(id, "name")
@@ -394,6 +501,7 @@ impl<'a> Ctx<'a> {
             default: self.attr(id, "default").map(str::to_string),
             fixed: self.attr(id, "fixed").map(str::to_string),
             doc: self.documentation(id),
+            ns,
             node: id,
         }
     }
@@ -404,6 +512,7 @@ impl<'a> Ctx<'a> {
             mixed: self.attr(id, "mixed") == Some("true"),
             is_abstract: self.attr(id, "abstract") == Some("true"),
             doc: self.documentation(id),
+            ns: self.target_ns.clone(),
             node: id,
             ..Default::default()
         };
@@ -425,6 +534,12 @@ impl<'a> Ctx<'a> {
                             });
                             ct.base = self.ref_attr(d, "base");
                             ct.attributes.extend(self.attr_uses(d));
+                            if ct.simple_content && dn == "restriction" {
+                                // Las facetas de la restricción se leen como un tipo simple.
+                                let mut st = self.simple_type(c);
+                                st.name = None;
+                                ct.simple_restriction = Some(Box::new(st));
+                            }
                             for (e, en) in self.xs_children(d) {
                                 if let Some(p) = self.particle(e, en) {
                                     ct.content = Some(p);
@@ -446,7 +561,9 @@ impl<'a> Ctx<'a> {
             base: Vec::new(),
             facets: Vec::new(),
             enumeration: Vec::new(),
+            inline: Vec::new(),
             doc: self.documentation(id),
+            ns: self.target_ns.clone(),
             node: id,
         };
         for (c, name) in self.xs_children(id) {
@@ -458,11 +575,8 @@ impl<'a> Ctx<'a> {
                         let value = self.attr(f, "value").unwrap_or_default().to_string();
                         match fname {
                             "enumeration" => st.enumeration.push(value),
-                            "simpleType" => {
-                                let inner = self.simple_type(f);
-                                st.base.extend(inner.base);
-                            }
-                            "annotation" => {}
+                            "simpleType" => st.inline.push(self.simple_type(f)),
+                            "annotation" | "attribute" | "attributeGroup" | "anyAttribute" => {}
                             _ => st.facets.push((fname.to_string(), value)),
                         }
                     }
@@ -470,12 +584,22 @@ impl<'a> Ctx<'a> {
                 "list" => {
                     st.variety = SimpleVariety::List;
                     st.base.extend(self.ref_attr(c, "itemType"));
+                    for (f, fname) in self.xs_children(c) {
+                        if fname == "simpleType" {
+                            st.inline.push(self.simple_type(f));
+                        }
+                    }
                 }
                 "union" => {
                     st.variety = SimpleVariety::Union;
                     if let Some(members) = self.attr(c, "memberTypes") {
                         for m in members.split_whitespace() {
                             st.base.push(self.reference(c, m));
+                        }
+                    }
+                    for (f, fname) in self.xs_children(c) {
+                        if fname == "simpleType" {
+                            st.inline.push(self.simple_type(f));
                         }
                     }
                 }
@@ -489,16 +613,26 @@ impl<'a> Ctx<'a> {
 impl Schema {
     /// Construye el modelo a partir de un documento XSD ya analizado.
     pub fn from_document(doc: &Document) -> Option<Schema> {
+        Self::from_document_with(doc, None)
+    }
+
+    /// Como [`Schema::from_document`], pero si el esquema no declara
+    /// `targetNamespace` adopta `chameleon_ns` (inclusión «camaleón»).
+    pub fn from_document_with(doc: &Document, chameleon_ns: Option<String>) -> Option<Schema> {
         if !is_schema(doc) {
             return None;
         }
         let root = doc.root_element()?;
-        let cx = Ctx { doc };
-        let mut s = Schema {
-            target_ns: cx.attr(root, "targetNamespace").map(str::to_string),
-            doc: cx.documentation(root),
-            ..Default::default()
-        };
+        let mut cx = Ctx { doc, target_ns: None, elem_qualified: false, attr_qualified: false };
+        let target_ns = cx
+            .attr(root, "targetNamespace")
+            .map(str::to_string)
+            .filter(|s| !s.is_empty())
+            .or(chameleon_ns);
+        cx.target_ns = target_ns.clone();
+        cx.elem_qualified = cx.attr(root, "elementFormDefault") == Some("qualified");
+        cx.attr_qualified = cx.attr(root, "attributeFormDefault") == Some("qualified");
+        let mut s = Schema { target_ns, doc: cx.documentation(root), ..Default::default() };
         for (c, name) in cx.xs_children(root) {
             match name {
                 "element" => s.elements.push(cx.element(c)),
@@ -511,24 +645,52 @@ impl Schema {
                         .into_iter()
                         .find_map(|(d, dn)| if dn == "annotation" { None } else { cx.particle(d, dn) }),
                     doc: cx.documentation(c),
+                    ns: cx.target_ns.clone(),
                     node: c,
                 }),
                 "attributeGroup" => s.attribute_groups.push(AttributeGroup {
                     name: cx.attr(c, "name").unwrap_or_default().to_string(),
                     attributes: cx.attr_uses(c),
                     doc: cx.documentation(c),
+                    ns: cx.target_ns.clone(),
                     node: c,
                 }),
                 "attribute" => s.attributes.push(cx.attribute(c)),
                 "include" | "import" | "redefine" | "override" => {
-                    if let Some(loc) = cx.attr(c, "schemaLocation") {
-                        s.includes.push(loc.to_string());
+                    s.includes.push(Include {
+                        kind: match name {
+                            "include" => IncludeKind::Include,
+                            "import" => IncludeKind::Import,
+                            "redefine" => IncludeKind::Redefine,
+                            _ => IncludeKind::Override,
+                        },
+                        location: cx.attr(c, "schemaLocation").map(str::to_string),
+                        namespace: cx.attr(c, "namespace").map(str::to_string),
+                        node: c,
+                    });
+                    // Lo que se redefine dentro de xs:redefine también cuenta.
+                    for (d, dn) in cx.xs_children(c) {
+                        match dn {
+                            "complexType" => s.complex_types.push(cx.complex_type(d)),
+                            "simpleType" => s.simple_types.push(cx.simple_type(d)),
+                            _ => {}
+                        }
                     }
                 }
                 _ => {}
             }
         }
         Some(s)
+    }
+
+    /// Añade los componentes de otro esquema (incluido o importado).
+    pub fn merge(&mut self, other: Schema) {
+        self.elements.extend(other.elements);
+        self.complex_types.extend(other.complex_types);
+        self.simple_types.extend(other.simple_types);
+        self.groups.extend(other.groups);
+        self.attribute_groups.extend(other.attribute_groups);
+        self.attributes.extend(other.attributes);
     }
 
     pub fn find_element(&self, local: &str) -> Option<&ElementDecl> {
@@ -547,10 +709,41 @@ impl Schema {
         self.attribute_groups.iter().find(|g| g.name == local)
     }
 
+    /// Elemento global por espacio de nombres y nombre (exacto).
+    pub fn global_element(&self, ns: Option<&str>, local: &str) -> Option<&ElementDecl> {
+        self.elements.iter().find(|e| e.name == local && e.ns.as_deref() == ns)
+    }
+
+    /// Busca por referencia: primero con el mismo espacio de nombres; si no, por nombre.
+    pub fn element_by_ref(&self, r: &Ref) -> Option<&ElementDecl> {
+        pick(&self.elements, r, |e| (Some(e.name.as_str()), e.ns.as_deref()))
+    }
+    pub fn complex_by_ref(&self, r: &Ref) -> Option<&ComplexType> {
+        if r.builtin {
+            return None;
+        }
+        pick(&self.complex_types, r, |t| (t.name.as_deref(), t.ns.as_deref()))
+    }
+    pub fn simple_by_ref(&self, r: &Ref) -> Option<&SimpleType> {
+        if r.builtin {
+            return None;
+        }
+        pick(&self.simple_types, r, |t| (t.name.as_deref(), t.ns.as_deref()))
+    }
+    pub fn group_by_ref(&self, r: &Ref) -> Option<&Group> {
+        pick(&self.groups, r, |g| (Some(g.name.as_str()), g.ns.as_deref()))
+    }
+    pub fn attribute_group_by_ref(&self, r: &Ref) -> Option<&AttributeGroup> {
+        pick(&self.attribute_groups, r, |g| (Some(g.name.as_str()), g.ns.as_deref()))
+    }
+    pub fn attribute_by_ref(&self, r: &Ref) -> Option<&AttributeDecl> {
+        pick(&self.attributes, r, |a| (Some(a.name.as_str()), a.ns.as_deref()))
+    }
+
     /// Declaración efectiva de un elemento: si es una referencia, la global.
     pub fn resolve_element<'a>(&'a self, e: &'a ElementDecl) -> &'a ElementDecl {
         match &e.reference {
-            Some(r) => self.find_element(&r.local).unwrap_or(e),
+            Some(r) => self.element_by_ref(r).unwrap_or(e),
             None => e,
         }
     }
@@ -564,7 +757,7 @@ impl Schema {
                 TypeDef::Simple(_) => None,
             };
         }
-        e.type_ref.as_ref().filter(|r| !r.builtin).and_then(|r| self.find_complex(&r.local))
+        e.type_ref.as_ref().and_then(|r| self.complex_by_ref(r))
     }
 
     /// Tipo simple de un elemento (en línea o por nombre), si lo tiene.
@@ -576,7 +769,7 @@ impl Schema {
                 TypeDef::Complex(_) => None,
             };
         }
-        e.type_ref.as_ref().filter(|r| !r.builtin).and_then(|r| self.find_simple(&r.local))
+        e.type_ref.as_ref().and_then(|r| self.simple_by_ref(r))
     }
 
     /// Nombre del tipo para mostrar.
@@ -595,7 +788,7 @@ impl Schema {
     pub fn effective_content(&self, ct: &ComplexType, depth: usize) -> Option<Particle> {
         let own = ct.content.clone();
         if ct.derivation == Some(Derivation::Extension) && depth < 16 {
-            if let Some(base) = ct.base.as_ref().filter(|b| !b.builtin).and_then(|b| self.find_complex(&b.local)) {
+            if let Some(base) = ct.base.as_ref().and_then(|b| self.complex_by_ref(b)) {
                 if let Some(base_content) = self.effective_content(base, depth + 1) {
                     return Some(match own {
                         Some(own) => Particle::Compositor {
@@ -616,7 +809,7 @@ impl Schema {
     pub fn effective_attributes(&self, ct: &ComplexType, depth: usize) -> Vec<AttributeDecl> {
         let mut out = Vec::new();
         if ct.derivation == Some(Derivation::Extension) && depth < 16 {
-            if let Some(base) = ct.base.as_ref().filter(|b| !b.builtin).and_then(|b| self.find_complex(&b.local)) {
+            if let Some(base) = ct.base.as_ref().and_then(|b| self.complex_by_ref(b)) {
                 out.extend(self.effective_attributes(base, depth + 1));
             }
         }
@@ -630,7 +823,7 @@ impl Schema {
                 AttrUse::Attribute(a) => {
                     let mut a = a.clone();
                     if let Some(r) = &a.reference {
-                        if let Some(g) = self.attributes.iter().find(|g| g.name == r.local) {
+                        if let Some(g) = self.attribute_by_ref(r) {
                             a.type_ref = g.type_ref.clone();
                             a.inline = g.inline.clone();
                             if a.doc.is_none() {
@@ -642,7 +835,7 @@ impl Schema {
                     out.push(a);
                 }
                 AttrUse::GroupRef(r) if depth < 16 => {
-                    if let Some(g) = self.find_attribute_group(&r.local) {
+                    if let Some(g) = self.attribute_group_by_ref(r) {
                         self.collect_attrs(&g.attributes, out, depth + 1);
                     }
                 }
@@ -650,6 +843,22 @@ impl Schema {
             }
         }
     }
+}
+
+/// Elige el componente con el nombre de la referencia, prefiriendo el de su
+/// mismo espacio de nombres.
+fn pick<'a, T>(items: &'a [T], r: &Ref, key: impl Fn(&T) -> (Option<&str>, Option<&str>)) -> Option<&'a T> {
+    let mut fallback = None;
+    for it in items {
+        let (name, ns) = key(it);
+        if name == Some(r.local.as_str()) {
+            if ns == r.ns.as_deref() {
+                return Some(it);
+            }
+            fallback.get_or_insert(it);
+        }
+    }
+    fallback
 }
 
 // ---------------------------------------------------------------------------

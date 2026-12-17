@@ -187,6 +187,8 @@ fn tokenize(text: &str) -> Vec<(Range<usize>, Tok)> {
 #[derive(Clone, Debug, Default, Hash)]
 pub struct Overlays {
     pub error: Option<Range<usize>>,
+    /// Zonas con errores de validación.
+    pub invalid: Vec<Range<usize>>,
     pub matches: Vec<Range<usize>>,
     pub selected: Option<Range<usize>>,
 }
@@ -197,6 +199,9 @@ impl Overlays {
             if e.contains(&pos) {
                 return (BG_ERROR, true);
             }
+        }
+        if self.invalid.iter().any(|m| m.contains(&pos)) {
+            return (BG_INVALID, true);
         }
         if self.matches.iter().any(|m| m.contains(&pos)) {
             return (BG_MATCH, false);
@@ -212,7 +217,7 @@ impl Overlays {
     /// Puntos donde puede cambiar el fondo.
     fn boundaries(&self) -> Vec<usize> {
         let mut v = Vec::new();
-        for r in self.error.iter().chain(self.matches.iter()).chain(self.selected.iter()) {
+        for r in self.error.iter().chain(self.invalid.iter()).chain(self.matches.iter()).chain(self.selected.iter()) {
             v.push(r.start);
             v.push(r.end);
         }

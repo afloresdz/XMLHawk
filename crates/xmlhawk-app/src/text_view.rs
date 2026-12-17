@@ -170,6 +170,19 @@ fn overlays_for(tab: &DocTab) -> Overlays {
         };
         o.error = Some(start.min(end)..start.max(end).max(start + 1).min(tab.source.len()));
     }
+    if let (Some(doc), Some(v)) = (tab.current_doc(), &tab.validation) {
+        for i in v.issues.iter().take(2000) {
+            if i.node >= doc.nodes.len() {
+                continue;
+            }
+            let n = doc.node(i.node);
+            match i.attr.and_then(|a| n.attributes.get(a)) {
+                Some(a) => o.invalid.push(a.range.clone()),
+                None if n.is_element() => o.invalid.push(n.range.start..n.start_tag_end),
+                None => o.invalid.push(n.range.clone()),
+            }
+        }
+    }
     if let (Some(doc), Some(Ok(items))) = (tab.current_doc(), &tab.xpath.result) {
         for it in items.iter().take(5000) {
             match it {

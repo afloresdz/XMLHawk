@@ -3,8 +3,10 @@
 use xmlhawk_core::doc::{Document, NodeId, NodeKind, WellFormedError, ROOT};
 use xmlhawk_core::edit::{self, Patch};
 use xmlhawk_core::xpath::XPathItem;
+use xmlhawk_core::validate::{self, Issue};
 use xmlhawk_core::xsd::Schema;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -149,6 +151,54 @@ pub enum Component {
     AttributeGroup,
 }
 
+/// Qué se comprobó en la última validación.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValidationKind {
+    /// Documento XML contra su esquema.
+    Instance,
+    /// Un esquema XSD: que sus referencias se resuelvan.
+    SchemaCheck,
+}
+
+/// Resultado de validar el documento; se mantiene al día mientras se edita.
+pub struct ValidationState {
+    pub kind: ValidationKind,
+    /// Esquema cargado (instancia) o componentes de los esquemas incluidos (comprobación de XSD).
+    pub schema: Option<Arc<Schema>>,
+    /// Nombre de los archivos de esquema, para mostrar.
+    pub label: String,
+    pub issues: Vec<Issue>,
+    /// Problemas al cargar el esquema (archivo que falta, XSD mal formado…).
+    pub load_error: Option<String>,
+    /// `true` si el texto actual no está bien formado y el resultado es del último análisis correcto.
+    pub stale: bool,
+}
+
+impl ValidationState {
+    pub fn is_valid(&self) -> bool {
+        self.load_error.is_none() && self.issues.is_empty()
+    }
+
+    /// Mensajes agrupados por nodo, para las vistas.
+    pub fn by_node(&self) -> (IssuesByNode, IssuesByAttr) {
+        let mut nodes: HashMap<NodeId, Vec<String>> = HashMap::new();
+        let mut attrs: HashMap<(NodeId, usize), Vec<String>> = HashMap::new();
+        for i in &self.issues {
+            match i.attr {
+                Some(a) => attrs.entry((i.node, a)).or_default().push(i.message.clone()),
+                None => nodes.entry(i.node).or_default().push(i.message.clone()),
+            }
+        }
+        (nodes, attrs)
+    }
+}
+
+pub type IssuesByNode = HashMap<NodeId, Vec<String>>;
+pub type IssuesByAttr = HashMap<(NodeId, usize), Vec<String>>;
+
+/// Tamaño máximo para revalidar automáticamente en cada cambio.
+const AUTO_VALIDATE_LIMIT: usize = 3_000_000;
+
 /// Resultado de XPath guardado con el documento.
 pub struct XPathState {
     pub expr: String,
@@ -182,6 +232,7 @@ pub struct DocTab {
     pub grid: GridState,
     pub schema: Option<SchemaState>,
     pub xpath: XPathState,
+    pub validation: Option<ValidationState>,
     /// Petición pendiente de mover el cursor de la vista de texto (rango en bytes).
     pub pending_jump: Option<std::ops::Range<usize>>,
     /// Posición del cursor en la vista de texto (bytes), para la barra de estado.
@@ -212,6 +263,7 @@ impl DocTab {
             grid: GridState::default(),
             schema: None,
             xpath: XPathState { expr: String::new(), result: None, default_ns: None, elapsed_ms: 0.0 },
+            validation: None,
             pending_jump: None,
             cursor: 0,
         };
@@ -268,6 +320,33 @@ impl DocTab {
         if self.doc_current {
             self.xpath.result = None;
         }
+        self.revalidate();
+    }
+
+    /// Repite la última validación sobre el documento actual.
+    pub fn revalidate(&mut self) {
+        let Some(v) = self.validation.as_mut() else { return };
+        if !self.doc_current {
+            v.stale = true;
+            return;
+        }
+        if self.source.len() > AUTO_VALIDATE_LIMIT {
+            v.stale = true;
+            return;
+        }
+        let (Some(doc), Some(schema)) = (self.doc.as_ref(), v.schema.clone()) else { return };
+        v.stale = false;
+        v.issues = match v.kind {
+            ValidationKind::Instance => validate::validate(doc, &schema),
+            ValidationKind::SchemaCheck => match Schema::from_document(doc) {
+                Some(main) => {
+                    let mut all = main.clone();
+                    all.merge((*schema).clone());
+                    schema_issues(&main, &all)
+                }
+                None => Vec::new(),
+            },
+        };
     }
 
     fn update_schema(&mut self, doc: &Document) {
@@ -396,6 +475,42 @@ impl DocTab {
         }
     }
 
+    /// Expande en la cuadrícula los antepasados de un nodo para que se vea.
+    pub fn reveal_in_grid(&mut self, id: NodeId) {
+        let Some(doc) = self.doc.as_ref() else { return };
+        let mut cur = doc.node(id).parent;
+        let mut child = id;
+        while let Some(p) = cur {
+            if doc.node(p).is_element() {
+                let k = self.keys[p].clone();
+                self.grid.collapsed.remove(&k);
+                self.grid.expanded.insert(k);
+            }
+            // Si el hijo está en un grupo de hermanos repetidos, expandir también el grupo.
+            if doc.node(child).is_element() {
+                let sig: Vec<NodeId> = doc.significant_children(p).collect();
+                if let Some(i) = sig.iter().position(|&c| c == child) {
+                    let name = &doc.node(child).name;
+                    let mut start = i;
+                    while start > 0 && doc.node(sig[start - 1]).is_element() && doc.node(sig[start - 1]).name == *name {
+                        start -= 1;
+                    }
+                    let mut end = i;
+                    while end + 1 < sig.len() && doc.node(sig[end + 1]).is_element() && doc.node(sig[end + 1]).name == *name {
+                        end += 1;
+                    }
+                    if end > start {
+                        let gk = format!("{}#grupo", self.keys[sig[start]]);
+                        self.grid.collapsed.remove(&gk);
+                        self.grid.expanded.insert(gk);
+                    }
+                }
+            }
+            child = p;
+            cur = doc.node(p).parent;
+        }
+    }
+
     pub fn display_title(&self) -> String {
         if self.dirty { format!("{} •", self.title) } else { self.title.clone() }
     }
@@ -425,4 +540,12 @@ pub fn stable_keys(doc: &Document) -> Vec<String> {
     }
     walk(doc, ROOT, "", &mut keys);
     keys
+}
+
+/// Problemas de un esquema convertidos al formato común.
+pub fn schema_issues(main: &Schema, all: &Schema) -> Vec<Issue> {
+    validate::check_schema(main, all)
+        .into_iter()
+        .map(|i| Issue { message: i.message, node: i.node, attr: None })
+        .collect()
 }

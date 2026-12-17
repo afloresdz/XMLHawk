@@ -218,9 +218,16 @@ fn components_list(ui: &mut egui::Ui, st: &SchemaState, acts: &mut Vec<Act>) {
             ui.separator();
             ui.label(RichText::new("Esquemas incluidos o importados:").small().color(MUTED));
             for i in &s.includes {
-                ui.label(RichText::new(format!("• {i}")).small().color(MUTED));
+                let kind = match i.kind {
+                    xmlhawk_core::xsd::IncludeKind::Import => "importa",
+                    _ => "incluye",
+                };
+                let what = i.location.clone().or_else(|| i.namespace.clone()).unwrap_or_default();
+                ui.label(RichText::new(format!("• {kind} {what}")).small().color(MUTED));
             }
-            ui.label(RichText::new("(todavía no se cargan en el diagrama)").small().italics().color(MUTED));
+            ui.label(
+                RichText::new("(se usan al validar con F8; todavía no se dibujan en el diagrama)").small().italics().color(MUTED),
+            );
         }
     });
 }

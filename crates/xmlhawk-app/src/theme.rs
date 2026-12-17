@@ -15,6 +15,7 @@ pub const SYN_ENTITY: Color32 = Color32::from_rgb(0xc6, 0x28, 0x28);
 
 // Fondos de marcado
 pub const BG_ERROR: Color32 = Color32::from_rgb(0xff, 0xcd, 0xd2);
+pub const BG_INVALID: Color32 = Color32::from_rgb(0xfd, 0xe4, 0xe4);
 pub const BG_MATCH: Color32 = Color32::from_rgb(0xff, 0xf3, 0x9d);
 pub const BG_SELECTED: Color32 = Color32::from_rgb(0xd6, 0xe6, 0xfb);
 pub const BG_SELECTED_STRONG: Color32 = Color32::from_rgb(0xff, 0xd8, 0x80);

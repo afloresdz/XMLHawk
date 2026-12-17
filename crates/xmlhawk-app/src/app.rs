@@ -3,7 +3,8 @@
 use crate::grid_view::{self, GridAction};
 use crate::samples;
 use crate::schema_view;
-use crate::tab::{DocTab, Encoding, View};
+use crate::tab::{schema_issues, DocTab, Encoding, ValidationKind, ValidationState, View};
+use crate::validation::{self as schemas, Source};
 use crate::text_view::{self, HighlightCache};
 use crate::theme::{self, *};
 use crate::outline;
@@ -12,6 +13,8 @@ use xmlhawk_core::doc::{Document, NodeId, NodeKind};
 use xmlhawk_core::xpath::{self, XPathItem};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use xmlhawk_core::xsd::Schema;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Level {
@@ -32,6 +35,7 @@ struct Message {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BottomTab {
     Messages,
+    Validation,
     XPath,
 }
 
@@ -368,6 +372,273 @@ impl XmlHawkApp {
         }
     }
 
+    /// Valida el documento activo (o comprueba el esquema si es un XSD).
+    fn validate_active(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let (id, title) = (tab.id, tab.title.clone());
+        let Some(doc) = tab.current_doc() else {
+            let off = tab.error.as_ref().map(|e| e.offset);
+            self.msg(Level::Error, format!("{title}: no se puede validar porque no está bien formado."), Some(id), off);
+            return;
+        };
+        let base = match &tab.path {
+            Some(p) => Some(Source::File(p.clone())),
+            None => samples::get(&tab.title).map(|_| Source::Sample(tab.title.clone())),
+        };
+        let tabs = &self.tabs;
+        let opener = |p: &Path| tabs.iter().find(|t| t.path.as_deref() == Some(p)).map(|t| t.source.clone());
+        let mut warnings = Vec::new();
+        let state = if let Some(st) = &tab.schema {
+            // Un esquema: comprobar que sus referencias se resuelven, con sus inclusiones.
+            let main = &st.schema;
+            let mut roots = Vec::new();
+            for inc in &main.includes {
+                let Some(loc) = &inc.location else { continue };
+                match schemas::resolve_location(base.as_ref(), loc) {
+                    Ok(s) => {
+                        let cham = if inc.kind == xmlhawk_core::xsd::IncludeKind::Import { None } else { main.target_ns.clone() };
+                        roots.push((s, cham));
+                    }
+                    Err(w) => {
+                        if inc.namespace.as_deref() != Some("http://www.w3.org/XML/1998/namespace") {
+                            warnings.push(w);
+                        }
+                    }
+                }
+            }
+            let loaded = if roots.is_empty() {
+                Ok(schemas::Loaded { schema: Schema::default(), files: Vec::new(), warnings: Vec::new() })
+            } else {
+                schemas::load(roots, &opener)
+            };
+            match loaded {
+                Ok(l) => {
+                    warnings.extend(l.warnings.iter().cloned());
+                    let label = if l.files.is_empty() { title.clone() } else { format!("{title} y {} incluidos", l.files.len()) };
+                    let included = Arc::new(l.schema);
+                    let mut all = main.clone();
+                    all.merge((*included).clone());
+                    ValidationState {
+                        kind: ValidationKind::SchemaCheck,
+                        issues: schema_issues(main, &all),
+                        schema: Some(included),
+                        label,
+                        load_error: None,
+                        stale: false,
+                    }
+                }
+                Err(e) => ValidationState {
+                    kind: ValidationKind::SchemaCheck,
+                    schema: None,
+                    label: title.clone(),
+                    issues: Vec::new(),
+                    load_error: Some(e),
+                    stale: false,
+                },
+            }
+        } else {
+            let locs = schemas::schema_locations(doc);
+            if locs.is_empty() {
+                self.msg(
+                    Level::Warn,
+                    format!("{title} no indica ningún esquema. Usa XML → Asignar esquema… para elegir uno."),
+                    Some(id),
+                    None,
+                );
+                self.bottom = BottomTab::Messages;
+                return;
+            }
+            let mut roots = Vec::new();
+            let mut error = None;
+            for loc in locs {
+                match schemas::resolve_location(base.as_ref(), &loc) {
+                    Ok(s) => roots.push((s, None)),
+                    Err(e) => error = Some(e),
+                }
+            }
+            let loaded = match error {
+                Some(e) => Err(e),
+                None => schemas::load(roots, &opener),
+            };
+            match loaded {
+                Ok(l) => {
+                    warnings.extend(l.warnings.iter().cloned());
+                    let label = l.label();
+                    let schema = Arc::new(l.schema);
+                    ValidationState {
+                        kind: ValidationKind::Instance,
+                        issues: xmlhawk_core::validate::validate(doc, &schema),
+                        schema: Some(schema),
+                        label,
+                        load_error: None,
+                        stale: false,
+                    }
+                }
+                Err(e) => ValidationState {
+                    kind: ValidationKind::Instance,
+                    schema: None,
+                    label: String::new(),
+                    issues: Vec::new(),
+                    load_error: Some(e),
+                    stale: false,
+                },
+            }
+        };
+        for w in warnings {
+            self.msg(Level::Warn, w, Some(id), None);
+        }
+        match (&state.load_error, state.issues.len(), state.kind) {
+            (Some(e), _, _) => self.msg(Level::Error, format!("{title}: no se pudo cargar el esquema. {e}"), Some(id), None),
+            (None, 0, ValidationKind::Instance) => {
+                self.msg(Level::Ok, format!("{title} es válido según {}.", state.label), Some(id), None)
+            }
+            (None, 0, ValidationKind::SchemaCheck) => {
+                self.msg(Level::Ok, format!("{title}: el esquema es correcto; todas sus referencias se resuelven."), Some(id), None)
+            }
+            (None, n, ValidationKind::Instance) => self.msg(
+                Level::Error,
+                format!("{title} no es válido según {}: {n} {}.", state.label, if n == 1 { "error" } else { "errores" }),
+                Some(id),
+                None,
+            ),
+            (None, n, ValidationKind::SchemaCheck) => self.msg(
+                Level::Error,
+                format!("{title}: {n} {} en el esquema.", if n == 1 { "problema" } else { "problemas" }),
+                Some(id),
+                None,
+            ),
+        }
+        self.bottom = if state.is_valid() { BottomTab::Messages } else { BottomTab::Validation };
+        self.settings.show_bottom = true;
+        self.tabs[self.active].validation = Some(state);
+    }
+
+    /// Elige un XSD y lo indica en el documento (xsi:noNamespaceSchemaLocation o xsi:schemaLocation).
+    fn assign_schema(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let id = tab.id;
+        if tab.is_xsd() {
+            self.msg(Level::Warn, "Este documento ya es un esquema XSD.", Some(id), None);
+            return;
+        }
+        if tab.current_doc().is_none() {
+            self.msg(Level::Warn, "Corrige primero los errores de formato del documento.", Some(id), None);
+            return;
+        }
+        let mut dlg = rfd::FileDialog::new()
+            .set_title("Asignar esquema XSD")
+            .add_filter("Esquemas XSD", &["xsd"])
+            .add_filter("Todos los archivos", &["*"]);
+        if let Some(dir) = tab.path.as_ref().and_then(|p| p.parent()) {
+            dlg = dlg.set_directory(dir);
+        }
+        let Some(file) = dlg.pick_file() else { return };
+        let tab = &mut self.tabs[self.active];
+        let loc = match tab.path.as_ref().and_then(|p| p.parent()) {
+            Some(dir) => schemas::relative_path(dir, &file),
+            None => file.to_string_lossy().replace('\\', "/"),
+        };
+        let Some(doc) = tab.current_doc() else { return };
+        let patches = schemas::assign_patches(doc, &loc);
+        tab.apply_patches(patches);
+        self.msg(Level::Info, format!("Esquema asignado: {loc}"), Some(id), None);
+        self.validate_active();
+    }
+
+    fn validation_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let mut select = None;
+        let mut rerun = false;
+        let mut clear = false;
+        match &tab.validation {
+            None => {
+                ui.label(
+                    RichText::new(
+                        "Pulsa F8 para validar el documento contra su esquema XSD. En un XSD, F8 comprueba que todas sus referencias se resuelven.",
+                    )
+                    .color(MUTED),
+                );
+                if ui.button("✔ Validar (F8)").clicked() {
+                    rerun = true;
+                }
+            }
+            Some(v) => {
+                ui.horizontal(|ui| {
+                    if let Some(e) = &v.load_error {
+                        ui.colored_label(WARN, format!("⚠ {e}"));
+                    } else if v.issues.is_empty() {
+                        let text = match v.kind {
+                            ValidationKind::Instance => format!("✔ Válido según {}", v.label),
+                            ValidationKind::SchemaCheck => "✔ Esquema correcto: todas las referencias se resuelven".to_string(),
+                        };
+                        ui.colored_label(OK, text);
+                    } else {
+                        let n = v.issues.len();
+                        let what = if n == 1 { "1 error".to_string() } else { format!("{n} errores") };
+                        let text = match v.kind {
+                            ValidationKind::Instance => format!("✖ {what} según {}", v.label),
+                            ValidationKind::SchemaCheck => format!("✖ {what} en el esquema"),
+                        };
+                        ui.colored_label(ERROR, RichText::new(text).strong());
+                    }
+                    if v.stale {
+                        ui.label(RichText::new("(sin actualizar: el texto tiene errores de formato)").small().color(MUTED));
+                    } else if v.schema.is_some() {
+                        ui.label(RichText::new("· se actualiza al editar").small().color(MUTED));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Quitar marcas").clicked() {
+                            clear = true;
+                        }
+                        if ui.small_button("Volver a validar").clicked() {
+                            rerun = true;
+                        }
+                    });
+                });
+                if let Some(doc) = tab.doc.as_ref() {
+                    egui::ScrollArea::vertical().id_salt("validacion").auto_shrink([false, false]).show(ui, |ui| {
+                        egui::Grid::new("tabla-validacion").striped(true).num_columns(3).spacing([12.0, 3.0]).show(ui, |ui| {
+                            for issue in v.issues.iter().take(1000) {
+                                if issue.node >= doc.nodes.len() {
+                                    continue;
+                                }
+                                let n = doc.node(issue.node);
+                                let pos = match issue.attr.and_then(|a| n.attributes.get(a)) {
+                                    Some(a) => a.range.start,
+                                    None => n.range.start,
+                                };
+                                let lc = doc.lines.line_col(&tab.source, pos.min(tab.source.len()));
+                                ui.label(RichText::new("✖").color(ERROR));
+                                ui.label(RichText::new(format!("{}:{}", lc.line, lc.col)).monospace().color(MUTED));
+                                if ui
+                                    .add(egui::Label::new(&issue.message).sense(egui::Sense::click()))
+                                    .on_hover_text(doc.xpath_of(issue.node))
+                                    .clicked()
+                                {
+                                    select = Some((issue.node, issue.attr));
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+                }
+            }
+        }
+        if rerun {
+            self.validate_active();
+        }
+        if clear {
+            self.tabs[self.active].validation = None;
+        }
+        if let Some((id, attr)) = select {
+            let t = &mut self.tabs[self.active];
+            let jump = t.view == View::Text;
+            t.select(id, jump);
+            t.selected_attr = attr;
+            t.reveal_in_grid(id);
+        }
+    }
+
     // ------------------------------------------------------------------
     // Interfaz
 
@@ -397,6 +668,9 @@ impl XmlHawkApp {
             if let Some(t) = self.tabs.get_mut(self.active) {
                 t.undo();
             }
+        }
+        if pressed(sc(Modifiers::NONE, Key::F8)) {
+            self.validate_active();
         }
         if pressed(sc(Modifiers::NONE, Key::F7)) {
             self.check_well_formed();
@@ -518,8 +792,14 @@ impl XmlHawkApp {
                     self.check_well_formed();
                     ui.close();
                 }
-                ui.add_enabled(false, egui::Button::new("Validar con el esquema").shortcut_text("F8"))
-                    .on_disabled_hover_text("Próximamente: validación XSD integrada.");
+                if shortcut_button(ui, "Validar con el esquema", "F8") {
+                    ui.close();
+                    self.validate_active();
+                }
+                if ui.button("Asignar esquema…").clicked() {
+                    ui.close();
+                    self.assign_schema();
+                }
                 ui.separator();
                 if shortcut_button(ui, "Formatear con sangría", "Ctrl+Mayús+F") {
                     self.pretty_print();
@@ -574,7 +854,9 @@ impl XmlHawkApp {
             if ui.button("✔ Buen formato").on_hover_text("Comprobar que el XML está bien formado (F7)").clicked() {
                 self.check_well_formed();
             }
-            ui.add_enabled(false, egui::Button::new("✔ Validar")).on_disabled_hover_text("Próximamente: validación XSD (F8)");
+            if ui.button("✔ Validar").on_hover_text("Validar contra el esquema XSD (F8)").clicked() {
+                self.validate_active();
+            }
             if ui.button("☰ Formatear").on_hover_text("Formatear con sangría (Ctrl+Mayús+F)").clicked() {
                 self.pretty_print();
             }
@@ -783,6 +1065,11 @@ impl XmlHawkApp {
         ui.horizontal(|ui| {
             let n = self.messages.len();
             ui.selectable_value(&mut self.bottom, BottomTab::Messages, format!("Mensajes ({n})"));
+            let vlabel = match self.tabs.get(self.active).and_then(|t| t.validation.as_ref()) {
+                Some(v) if !v.issues.is_empty() => format!("Validación ({})", v.issues.len()),
+                _ => "Validación".to_string(),
+            };
+            ui.selectable_value(&mut self.bottom, BottomTab::Validation, vlabel);
             ui.selectable_value(&mut self.bottom, BottomTab::XPath, "XPath / consulta");
             if self.bottom == BottomTab::Messages {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -795,6 +1082,7 @@ impl XmlHawkApp {
         ui.separator();
         match self.bottom {
             BottomTab::Messages => self.messages_ui(ui),
+            BottomTab::Validation => self.validation_ui(ui),
             BottomTab::XPath => self.xpath_ui(ui),
         }
     }
@@ -947,6 +1235,7 @@ impl XmlHawkApp {
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let Some(t) = self.tabs.get(self.active) else { return };
         let mut jump = None;
+        let mut open_validation = false;
         ui.horizontal(|ui| {
             match &t.error {
                 None => {
@@ -959,6 +1248,27 @@ impl XmlHawkApp {
                         .clicked()
                     {
                         jump = Some((t.id, e.offset));
+                    }
+                }
+            }
+            if let Some(v) = &t.validation {
+                ui.separator();
+                if let Some(e) = &v.load_error {
+                    if ui.link(RichText::new("⚠ Esquema no cargado").color(WARN)).on_hover_text(e).clicked() {
+                        open_validation = true;
+                    }
+                } else if v.issues.is_empty() {
+                    let label = if v.kind == ValidationKind::SchemaCheck { "✔ Esquema correcto" } else { "✔ Válido" };
+                    let mut text = RichText::new(label).color(OK);
+                    if v.stale {
+                        text = text.color(MUTED);
+                    }
+                    ui.label(text).on_hover_text(format!("Según {}", v.label));
+                } else {
+                    let n = v.issues.len();
+                    let label = if n == 1 { "✖ 1 error de validación".to_string() } else { format!("✖ {n} errores de validación") };
+                    if ui.link(RichText::new(label).color(ERROR)).clicked() {
+                        open_validation = true;
                     }
                 }
             }
@@ -983,6 +1293,10 @@ impl XmlHawkApp {
         });
         if let Some((tab, off)) = jump {
             self.jump_to_offset(tab, off);
+        }
+        if open_validation {
+            self.bottom = BottomTab::Validation;
+            self.settings.show_bottom = true;
         }
     }
 

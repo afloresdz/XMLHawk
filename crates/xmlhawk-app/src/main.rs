@@ -10,6 +10,7 @@ mod schema_view;
 mod tab;
 mod text_view;
 mod theme;
+mod validation;
 
 use eframe::egui;
 use std::path::PathBuf;

@@ -33,6 +33,21 @@ documentos como tablas anidadas y explorar esquemas XSD como diagramas.
 - Expansión bajo demanda (con detección de recursión), «Expandir todo» y zoom
   (Ctrl + rueda).
 
+**Validación XSD (F8)**
+- Valida el documento contra el esquema que indica (`xsi:noNamespaceSchemaLocation`
+  o `xsi:schemaLocation`), cargando también sus `xs:include` y `xs:import` locales.
+- *XML → Asignar esquema…* elige un XSD y añade el atributo `xsi` al documento.
+- Modelos de contenido (secuencia, elección, `all`, grupos, `any`, grupos de
+  sustitución), atributos obligatorios/prohibidos/no permitidos, tipos simples
+  predefinidos, facetas (patrón, enumeración, longitudes, rangos, dígitos),
+  listas y uniones, `xsi:type`, `xsi:nil`, valores fijos e `ID`/`IDREF`.
+- Mensajes en castellano que dicen qué se esperaba en cada punto.
+- Los errores se marcan en la cuadrícula, en el texto y en el árbol, y se
+  **revalida al editar**.
+- En un XSD, F8 comprueba que todas sus referencias (tipos, grupos, elementos)
+  se resuelven.
+- Si un esquema está abierto en otra pestaña, se usa su versión sin guardar.
+
 **Vista de texto**
 - Resaltado de sintaxis, números de línea y marca del error en su posición.
 - Sincronizada con las demás vistas: al seleccionar un nodo se salta a su etiqueta.
@@ -49,10 +64,10 @@ documentos como tablas anidadas y explorar esquemas XSD como diagramas.
 
 ## Hoja de ruta
 
-1. **Validación XSD** (F8) usando el modelo de esquema que ya se construye para el
-   diagrama, con errores enlazados al nodo.
-2. Ayudantes de entrada: sugerir elementos y atributos válidos según el esquema.
-3. Cargar `xs:include` / `xs:import` en el diagrama.
+1. Ayudantes de entrada: sugerir elementos y atributos válidos según el esquema.
+2. Mostrar en el diagrama los componentes de `xs:include` / `xs:import`.
+3. Validación: restricciones de identidad (`key`, `keyref`, `unique`) y esquemas
+   remotos (`http://`).
 4. XSLT y XQuery (xee para XSLT 3.0 cuando madure; Saxon como motor externo opcional).
 5. Buscar y reemplazar, comparar documentos, vista de cuadrícula virtualizada
    para archivos muy grandes.
@@ -100,7 +115,7 @@ xmlhawk.exe
 ```
 crates/
   xmlhawk-core/   modelo del documento con posiciones, ediciones como parches,
-               formateo, XPath y modelo de esquemas XSD (sin interfaz)
+               formateo, XPath, modelo de esquemas XSD y validación (sin interfaz)
   xmlhawk-app/    aplicación de escritorio (egui/eframe)
 samples/       ejemplos incluidos en el programa (catálogo XML y su XSD)
 ```
