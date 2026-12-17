@@ -70,10 +70,23 @@ fn icon() -> egui::IconData {
 fn main() -> eframe::Result {
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     // XMLHAWK_RENDERER=glow fuerza OpenGL si el controlador gráfico da problemas.
-    let renderer = match std::env::var("XMLHAWK_RENDERER").as_deref() {
-        Ok("glow") | Ok("opengl") => eframe::Renderer::Glow,
+    let forced = std::env::var("XMLHAWK_RENDERER").ok();
+    let renderer = match forced.as_deref() {
+        Some("glow") | Some("opengl") => eframe::Renderer::Glow,
         _ => eframe::Renderer::Wgpu,
     };
+    match run(renderer, files.clone()) {
+        // Sin Direct3D 12 ni Vulkan (máquinas virtuales, controladores antiguos),
+        // se vuelve a intentar con OpenGL.
+        Err(e) if renderer == eframe::Renderer::Wgpu && forced.is_none() => {
+            eprintln!("XMLHawk: wgpu no disponible ({e}); se usa OpenGL.");
+            run(eframe::Renderer::Glow, files)
+        }
+        r => r,
+    }
+}
+
+fn run(renderer: eframe::Renderer, files: Vec<PathBuf>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("XMLHawk")

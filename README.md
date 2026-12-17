@@ -10,6 +10,13 @@ tables and explore XSD schemas as diagrams.
 
 > Early-stage project (MVP).
 
+## Download
+
+Windows 10/11 (64-bit): get `xmlhawk-…-windows-x64.exe` from the
+[latest release](https://github.com/afloresdz/XMLHawk/releases). It is portable:
+no installer and no extra DLLs. Windows SmartScreen may warn because the file is
+not signed (*More info → Run anyway*).
+
 ![Grid view](docs/screenshots/grid.png)
 
 ![XSD schema diagram](docs/screenshots/schema-diagram.png)
@@ -149,13 +156,21 @@ cargo run --release
 
 ### Graphics problems
 
-XMLHawk uses `wgpu` (DirectX 12 / Vulkan). If the window is not drawn correctly
-(for example in some virtual machines or remote desktops), you can force OpenGL:
+XMLHawk uses `wgpu` (DirectX 12 / Vulkan) and switches to OpenGL on its own when
+neither is available. If the window is still not drawn correctly (for example in
+some virtual machines or remote desktops), you can force OpenGL:
 
 ```bash
 set XMLHAWK_RENDERER=glow
 xmlhawk.exe
 ```
+
+### Publishing a release
+
+Pushing a `v*` tag (for example `git tag v0.1.0 && git push origin v0.1.0`) runs
+the *Release* workflow: it tests the core, builds the Windows executable, starts it
+on a Windows runner and publishes the release with the notes in
+`docs/releases/<tag>.md`.
 
 ## Project layout
 

@@ -1,0 +1,101 @@
+# Publica una versión: al subir una etiqueta v* (o a mano desde Actions),
+# compila el .exe de Windows, lo arranca en un Windows real y crea la release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish (e.g. v0.1.0)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Install MinGW and the Windows target
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+      - name: Test core
+        run: cargo test -p xmlhawk-core
+      - name: Build Windows executable
+        run: cargo build --release -p xmlhawk-app --target x86_64-pc-windows-gnu
+      - name: Package
+        run: |
+          mkdir dist
+          exe="xmlhawk-${TAG}-windows-x64.exe"
+          cp target/x86_64-pc-windows-gnu/release/xmlhawk.exe "dist/$exe"
+          (cd dist && sha256sum "$exe" > "$exe.sha256" && cat "$exe.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/
+
+  # Arranca el programa en Windows para comprobar que abre la ventana.
+  # Es informativo: la release no espera a esta prueba.
+  smoke-test:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - name: Run XMLHawk for 20 seconds
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem xmlhawk-*.exe | Select-Object -First 1
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError err.txt -RedirectStandardOutput out.txt
+          Start-Sleep -Seconds 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\windows-smoke.png")
+          Get-Content err.txt, out.txt -ErrorAction SilentlyContinue
+          if ($p.HasExited) { Write-Error "XMLHawk exited with code $($p.ExitCode)"; exit 1 }
+          $p.Refresh()
+          Write-Host "XMLHawk is running: window '$($p.MainWindowTitle)', $([math]::Round($p.WorkingSet64 / 1MB)) MB"
+          Stop-Process -Id $p.Id
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-smoke-screenshot
+          path: windows-smoke.png
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: dist
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/releases/${TAG}.md"
+          [ -f "$notes" ] || notes=/dev/null
+          pre=""
+          case "$TAG" in v0.*|*-*) pre="--prerelease" ;; esac
+          gh release create "$TAG" dist/* --title "XMLHawk ${TAG#v}" --notes-file "$notes" --verify-tag $pre

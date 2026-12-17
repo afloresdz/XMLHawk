@@ -10,6 +10,13 @@ documentos como tablas anidadas y explorar esquemas XSD como diagramas.
 
 > Proyecto en fase inicial (MVP).
 
+## Descarga
+
+Windows 10/11 (64 bits): descarga `xmlhawk-…-windows-x64.exe` de la
+[última versión publicada](https://github.com/afloresdz/XMLHawk/releases). Es
+portable: sin instalador ni DLL adicionales. SmartScreen puede avisar porque el
+archivo no está firmado (*Más información → Ejecutar de todas formas*).
+
 ![Vista de cuadrícula](docs/capturas/cuadricula.png)
 
 ![Diagrama de un esquema XSD](docs/capturas/diagrama-esquema.png)
@@ -151,14 +158,21 @@ cargo run --release
 
 ### Problemas con la tarjeta gráfica
 
-XMLHawk usa `wgpu` (DirectX 12 / Vulkan). Si la ventana no se dibuja bien (por
-ejemplo en algunas máquinas virtuales o escritorios remotos), se puede forzar
-OpenGL:
+XMLHawk usa `wgpu` (DirectX 12 / Vulkan) y pasa solo a OpenGL cuando no hay
+ninguno de los dos. Si aun así la ventana no se dibuja bien (por ejemplo en
+algunas máquinas virtuales o escritorios remotos), se puede forzar OpenGL:
 
 ```bash
 set XMLHAWK_RENDERER=glow
 xmlhawk.exe
 ```
+
+### Publicar una versión
+
+Al subir una etiqueta `v*` (por ejemplo `git tag v0.1.0 && git push origin v0.1.0`)
+se ejecuta el flujo *Release*: prueba el núcleo, compila el ejecutable de Windows,
+lo arranca en un Windows de GitHub Actions y publica la versión con las notas de
+`docs/releases/<etiqueta>.md`.
 
 ## Estructura
 
