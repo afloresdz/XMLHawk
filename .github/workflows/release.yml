@@ -1,5 +1,7 @@
-# Publica una versión: al subir una etiqueta v* (o a mano desde Actions),
-# compila el .exe de Windows, lo arranca en un Windows real y crea la release.
+# Publica una versión: al subir una etiqueta v*, o a mano desde la pestaña
+# Actions (Run workflow) indicando la etiqueta, que entonces se crea sobre el
+# commit elegido. Compila el .exe de Windows, lo arranca en un Windows de
+# GitHub y crea la release.
 name: Release
 
 on:
@@ -23,8 +25,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
       - name: Install MinGW and the Windows target
         run: |
           sudo apt-get update
@@ -84,8 +84,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v4
         with:
           name: windows-x64
@@ -98,4 +96,5 @@ jobs:
           [ -f "$notes" ] || notes=/dev/null
           pre=""
           case "$TAG" in v0.*|*-*) pre="--prerelease" ;; esac
-          gh release create "$TAG" dist/* --title "XMLHawk ${TAG#v}" --notes-file "$notes" --verify-tag $pre
+          # Si la etiqueta aún no existe, se crea sobre este commit.
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "XMLHawk ${TAG#v}" --notes-file "$notes" $pre

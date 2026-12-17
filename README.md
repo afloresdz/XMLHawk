@@ -167,9 +167,10 @@ xmlhawk.exe
 
 ### Publishing a release
 
-Pushing a `v*` tag (for example `git tag v0.1.0 && git push origin v0.1.0`) runs
-the *Release* workflow: it tests the core, builds the Windows executable, starts it
-on a Windows runner and publishes the release with the notes in
+Pushing a `v*` tag (for example `git tag v0.1.0 && git push origin v0.1.0`), or
+running the *Release* workflow from the *Actions* tab with a tag name, publishes a
+version. The workflow tests the core, builds the Windows executable, starts it on
+a Windows runner and publishes the release with the notes in
 `docs/releases/<tag>.md`.
 
 ## Project layout

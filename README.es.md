@@ -169,10 +169,11 @@ xmlhawk.exe
 
 ### Publicar una versión
 
-Al subir una etiqueta `v*` (por ejemplo `git tag v0.1.0 && git push origin v0.1.0`)
-se ejecuta el flujo *Release*: prueba el núcleo, compila el ejecutable de Windows,
-lo arranca en un Windows de GitHub Actions y publica la versión con las notas de
-`docs/releases/<etiqueta>.md`.
+Para publicar una versión, sube una etiqueta `v*` (por ejemplo
+`git tag v0.1.0 && git push origin v0.1.0`) o ejecuta el flujo *Release* desde la
+pestaña *Actions* indicando la etiqueta. El flujo prueba el núcleo, compila el
+ejecutable de Windows, lo arranca en un Windows de GitHub Actions y publica la
+versión con las notas de `docs/releases/<etiqueta>.md`.
 
 ## Estructura
 
