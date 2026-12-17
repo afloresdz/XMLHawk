@@ -37,7 +37,7 @@ fn short(s: &str) -> String {
 /// Dibuja el árbol. Devuelve el elemento pulsado.
 pub fn show(ui: &mut egui::Ui, tab: &DocTab, reveal: bool) -> Option<NodeId> {
     let Some(doc) = tab.doc.as_ref() else {
-        ui.label(RichText::new("Sin estructura: el documento no está bien formado.").color(MUTED));
+        ui.label(RichText::new("Sin estructura: el documento no está bien formado.").color(c().muted));
         return None;
     };
     let root = doc.root_element()?;
@@ -67,7 +67,7 @@ fn node(ui: &mut egui::Ui, tab: &DocTab, doc: &Document, id: NodeId, depth: usiz
     let n = doc.node(id);
     let selected = tab.selected == Some(id);
     let invalid = tab.validation.as_ref().is_some_and(|v| v.issues.iter().any(|i| i.node == id));
-    let mut label = RichText::new(n.name.display()).color(if invalid { ERROR } else { SYN_ELEMENT });
+    let mut label = RichText::new(n.name.display()).color(if invalid { c().error } else { c().syn_element });
     if selected {
         label = label.strong();
     }
@@ -75,7 +75,7 @@ fn node(ui: &mut egui::Ui, tab: &DocTab, doc: &Document, id: NodeId, depth: usiz
         ui.spacing_mut().item_spacing.x = 4.0;
         let resp = ui.selectable_label(selected, label.clone());
         if let Some(h) = hint(doc, id) {
-            ui.label(RichText::new(h).small().color(MUTED));
+            ui.label(RichText::new(h).small().color(c().muted));
         }
         if resp.clicked() {
             *clicked = Some(id);
@@ -100,7 +100,7 @@ fn node(ui: &mut egui::Ui, tab: &DocTab, doc: &Document, id: NodeId, depth: usiz
                 node(ui, tab, doc, k, depth + 1, reveal, clicked);
             }
             if kids.len() > MAX_CHILDREN {
-                ui.label(RichText::new(format!("… y {} más", kids.len() - MAX_CHILDREN)).color(MUTED));
+                ui.label(RichText::new(format!("… y {} más", kids.len() - MAX_CHILDREN)).color(c().muted));
             }
         });
 }

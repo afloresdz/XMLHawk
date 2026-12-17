@@ -1,4 +1,6 @@
-# XMLHawk — editor XML gráfico
+# XMLHawk
+
+**Structure without limits.** — *The open-source XML workbench.*
 
 XMLHawk es un editor XML de escritorio escrito en Rust. Su objetivo es ofrecer una
 alternativa libre a los editores XML comerciales con vista gráfica: ver y editar
@@ -6,11 +8,20 @@ documentos como tablas anidadas y explorar esquemas XSD como diagramas.
 
 > Proyecto en fase inicial (MVP).
 
-![Cuadrícula con resultados de XPath](docs/capturas/cuadricula-xpath.png)
+![Vista de cuadrícula](docs/capturas/cuadricula.png)
 
 ![Diagrama de un esquema XSD](docs/capturas/diagrama-esquema.png)
 
-![Vista de texto con un error de formato](docs/capturas/texto-error.png)
+![Validación con el esquema: error marcado en la tabla y en el panel](docs/capturas/validacion.png)
+
+<details>
+<summary>Más capturas: vista de texto y tema claro</summary>
+
+![Vista de texto](docs/capturas/texto.png)
+
+![Tema claro](docs/capturas/tema-claro.png)
+
+</details>
 
 ## Qué hace ya
 
@@ -61,6 +72,12 @@ documentos como tablas anidadas y explorar esquemas XSD como diagramas.
 - Codificaciones UTF-8 (con o sin BOM), UTF-16 e ISO-8859-1; se guarda en la
   misma codificación con la que se abrió.
 - Abrir el esquema asignado (`xsi:noNamespaceSchemaLocation` / `xsi:schemaLocation`).
+
+**Identidad visual**
+- Tema oscuro (por defecto) y claro, con la paleta de la marca; se cambia con el
+  botón del sol/luna o en *Vista → Tema oscuro*.
+- Inter para la interfaz, JetBrains Mono para el editor e iconos de Lucide.
+- Guía de marca en [`branding/BRAND.md`](branding/BRAND.md).
 
 ## Hoja de ruta
 
@@ -133,3 +150,7 @@ cargo test
 ## Licencia
 
 MIT o Apache-2.0, a elección.
+
+Incluye las tipografías Inter (SIL OFL 1.1) y JetBrains Mono, y una selección
+de iconos de Lucide (ISC). Sus licencias están en
+`crates/xmlhawk-app/assets/fonts/`.

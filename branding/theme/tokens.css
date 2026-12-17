@@ -1,0 +1,22 @@
+/* XMLHawk — tokens de diseño (fuente única de colores y tipografías). */
+:root {
+  /* Marca */
+  --hawk-graphite: #101820; /* Fondo principal */
+  --hawk-mint: #46e0b8;     /* Identidad y acciones principales */
+  --hawk-slate: #2d4864;    /* Superficies y bordes */
+  --hawk-cloud: #f7fafa;    /* Tema claro y texto oscuro */
+  --hawk-mint-dark: #087f6d; /* Verde para botones y texto en el tema claro (contraste) */
+
+  /* Funcionales */
+  --hawk-success: #46e0b8;
+  --hawk-info: #7db5ff;
+  --hawk-warning: #f6c768;
+  --hawk-error: #f87171;
+
+  /* Tipografía */
+  --hawk-font-ui: "Inter", system-ui, sans-serif;
+  --hawk-font-code: "JetBrains Mono", ui-monospace, monospace;
+
+  /* Forma */
+  --hawk-radius: 4px;
+}

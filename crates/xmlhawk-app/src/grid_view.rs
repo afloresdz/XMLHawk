@@ -8,7 +8,7 @@
 //!   añadir, duplicar o eliminar nodos.
 
 use crate::tab::{CellEdit, DocTab, EditTarget, GridState};
-use crate::theme::*;
+use crate::theme::{with_icon, *};
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
 use xmlhawk_core::doc::{Document, NodeId, NodeKind, QName};
 use xmlhawk_core::edit::{self, Patch};
@@ -50,7 +50,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Vec<GridAction> {
     let Some(doc) = tab.doc.as_ref() else {
         ui.add_space(20.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("El documento no está bien formado.").color(ERROR).size(15.0));
+            ui.label(RichText::new("El documento no está bien formado.").color(c().error).size(15.0));
             ui.label("Corrige el error en la vista de texto para ver la cuadrícula.");
         });
         return Vec::new();
@@ -73,9 +73,9 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Vec<GridAction> {
         }
     }
     if !tab.doc_current {
-        egui::Frame::new().fill(Color32::from_rgb(0xff, 0xf4, 0xe5)).inner_margin(6).show(ui, |ui| {
+        egui::Frame::new().fill(c().banner_warn_bg).inner_margin(6).show(ui, |ui| {
             ui.colored_label(
-                WARN,
+                c().warn,
                 "⚠ El texto tiene errores. Se muestra la última versión correcta, en solo lectura.",
             );
         });
@@ -134,8 +134,8 @@ fn block(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut egui:
 
 fn block_inner(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
-        .stroke(Stroke::new(1.0, GRID_BORDER))
-        .fill(GRID_CELL_BG)
+        .stroke(Stroke::new(1.0, c().grid_border))
+        .fill(c().grid_cell_bg)
         .inner_margin(egui::Margin::same(3))
         .corner_radius(2)
         .show(ui, |ui| {
@@ -150,12 +150,12 @@ fn block_inner(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut
 /// Triángulo de expandir/contraer.
 fn toggle(ui: &mut egui::Ui, open: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 16.0), Sense::click());
-    let c = rect.center();
-    let color = if resp.hovered() { ACCENT } else { MUTED };
+    let ctr = rect.center();
+    let color = if resp.hovered() { c().accent } else { c().muted };
     let pts = if open {
-        vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)]
+        vec![ctr + egui::vec2(-4.0, -2.0), ctr + egui::vec2(4.0, -2.0), ctr + egui::vec2(0.0, 3.0)]
     } else {
-        vec![c + egui::vec2(-2.0, -4.0), c + egui::vec2(3.0, 0.0), c + egui::vec2(-2.0, 4.0)]
+        vec![ctr + egui::vec2(-2.0, -4.0), ctr + egui::vec2(3.0, 0.0), ctr + egui::vec2(-2.0, 4.0)]
     };
     ui.painter().add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
     resp
@@ -178,20 +178,20 @@ enum Icon {
 
 fn icon(ui: &mut egui::Ui, icon: Icon) {
     let (text, color) = match icon {
-        Icon::Element => ("‹›", SYN_ELEMENT),
-        Icon::Attribute => ("=", SYN_ATTR),
-        Icon::Namespace => ("ns", SYN_PI),
-        Icon::Text => ("Abc", SYN_TEXT),
-        Icon::Comment => ("<!>", SYN_COMMENT),
-        Icon::Pi => ("<?>", SYN_PI),
-        Icon::Table => ("", SYN_ELEMENT),
+        Icon::Element => ("‹›", c().syn_element),
+        Icon::Attribute => ("=", c().syn_attr),
+        Icon::Namespace => ("ns", c().syn_pi),
+        Icon::Text => ("Abc", c().syn_text),
+        Icon::Comment => ("<!>", c().syn_comment),
+        Icon::Pi => ("<?>", c().syn_pi),
+        Icon::Table => ("", c().syn_element),
     };
     if let Icon::Table = icon {
         // Pequeña tabla dibujada a mano.
         let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
         let r = egui::Rect::from_center_size(rect.center(), egui::vec2(12.0, 10.0));
         let p = ui.painter();
-        p.rect_filled(r, 1.0, Color32::WHITE);
+        p.rect_filled(r, 1.0, c().grid_cell_bg);
         p.rect_stroke(r, 1.0, Stroke::new(1.0, color), egui::StrokeKind::Inside);
         p.rect_filled(egui::Rect::from_min_max(r.min, egui::pos2(r.max.x, r.min.y + 3.0)), 1.0, color);
         p.line_segment([egui::pos2(r.center().x, r.min.y), egui::pos2(r.center().x, r.max.y)], Stroke::new(1.0, color));
@@ -227,11 +227,11 @@ fn fill_for(cx: &Cx, id: NodeId, attr: Option<usize>) -> Color32 {
         None => cx.invalid.contains_key(&id),
     };
     if selected {
-        BG_SELECTED_STRONG
+        c().bg_selected_strong
     } else if invalid {
-        BG_INVALID
+        c().bg_invalid
     } else if matched {
-        BG_MATCH
+        c().bg_match
     } else {
         Color32::TRANSPARENT
     }
@@ -272,9 +272,9 @@ fn value_cell_inner(ui: &mut egui::Ui, cx: &mut Cx, key: String, target: EditTar
         .corner_radius(2)
         .show(ui, |ui| {
             let text = if shown.is_empty() {
-                RichText::new("·").color(Color32::from_rgb(0xc0, 0xc8, 0xd0))
+                RichText::new("·").color(c().placeholder)
             } else {
-                RichText::new(shown).color(SYN_TEXT)
+                RichText::new(shown).color(c().syn_text)
             };
             ui.add(egui::Label::new(text).sense(Sense::click()).selectable(false))
         })
@@ -286,7 +286,7 @@ fn value_cell_inner(ui: &mut egui::Ui, cx: &mut Cx, key: String, target: EditTar
         None => None,
     };
     let resp = match problems {
-        Some(p) => resp.on_hover_text(RichText::new(p.join("\n")).color(ERROR)),
+        Some(p) => resp.on_hover_text(RichText::new(p.join("\n")).color(c().error)),
         None => resp,
     };
     if resp.double_clicked() {
@@ -369,26 +369,26 @@ fn element_menu(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId) {
     let (doc, src) = (cx.doc, cx.source);
     ui.set_min_width(190.0);
     ui.add_enabled_ui(cx.editable, |ui| {
-        if ui.button("Cambiar nombre").clicked() {
+        if ui.button(with_icon(icon::EDIT, "Cambiar nombre")).clicked() {
             let key = format!("{}#nombre", cx.keys[el]);
             start_edit(cx, key, EditTarget::ElementName(el), doc.node(el).name.display());
             ui.close();
         }
-        if ui.button("Añadir atributo").clicked() {
+        if ui.button(with_icon(icon::PLUS, "Añadir atributo")).clicked() {
             let name = free_attr_name(doc, el);
             cx.actions.push(GridAction::Patch(vec![edit::add_attribute(doc, el, &name, "")]));
             ui.close();
         }
-        if ui.button("Añadir elemento hijo").clicked() {
+        if ui.button(with_icon(icon::PLUS, "Añadir elemento hijo")).clicked() {
             cx.actions.push(GridAction::Patch(vec![edit::add_child_element(src, doc, el, "elemento")]));
             ui.close();
         }
         if doc.node(el).parent.is_some_and(|p| doc.node(p).is_element()) {
-            if ui.button("Insertar elemento detrás").clicked() {
+            if ui.button(with_icon(icon::PLUS, "Insertar elemento detrás")).clicked() {
                 cx.actions.push(GridAction::Patch(vec![edit::add_sibling_after(src, doc, el, "elemento")]));
                 ui.close();
             }
-            if ui.button("Duplicar").clicked() {
+            if ui.button(with_icon(icon::COPY, "Duplicar")).clicked() {
                 cx.actions.push(GridAction::Patch(vec![edit::duplicate_node(src, doc, el)]));
                 ui.close();
             }
@@ -399,14 +399,14 @@ fn element_menu(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId) {
         cx.actions.push(GridAction::CopyText(doc.xpath_of(el)));
         ui.close();
     }
-    if ui.button("Mostrar en el texto").clicked() {
+    if ui.button(with_icon(icon::EYE, "Mostrar en el texto")).clicked() {
         cx.actions.push(GridAction::ShowInText(el));
         ui.close();
     }
     if doc.node(el).parent.is_some_and(|p| doc.node(p).is_element()) {
         ui.separator();
         ui.add_enabled_ui(cx.editable, |ui| {
-            if ui.button(RichText::new("Eliminar").color(ERROR)).clicked() {
+            if ui.button(RichText::new(with_icon(icon::TRASH, "Eliminar")).color(c().error)).clicked() {
                 cx.actions.push(GridAction::Patch(vec![edit::delete_node(src, doc, el)]));
                 ui.close();
             }
@@ -439,17 +439,17 @@ fn element_name_cell(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId, depth: usize, e
             .corner_radius(2)
             .show(ui, |ui| {
                 ui.add(
-                    egui::Label::new(RichText::new(cx.doc.node(el).name.display()).color(SYN_ELEMENT).strong())
+                    egui::Label::new(RichText::new(cx.doc.node(el).name.display()).color(c().syn_element).strong())
                         .sense(Sense::click())
                         .selectable(false),
                 )
             })
             .inner;
         if let Some(s) = suffix {
-            ui.label(RichText::new(s).color(MUTED).small());
+            ui.label(RichText::new(s).color(c().muted).small());
         }
         let resp = match cx.invalid.get(&el) {
-            Some(p) => resp.on_hover_text(RichText::new(p.join("\n")).color(ERROR)),
+            Some(p) => resp.on_hover_text(RichText::new(p.join("\n")).color(c().error)),
             None => resp,
         };
         if resp.double_clicked() {
@@ -503,7 +503,7 @@ fn element_row(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId, depth: usize) {
     } else if expanded {
         block(ui, &key, |ui| content_rows(ui, cx, el, depth));
     } else {
-        top(ui, |ui| ui.label(RichText::new(summary(cx.doc, el)).color(MUTED).italics()));
+        top(ui, |ui| ui.label(RichText::new(summary(cx.doc, el)).color(c().muted).italics()));
     }
     ui.end_row();
 }
@@ -522,9 +522,9 @@ fn content_rows(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId, depth: usize) {
                 Some(p) => format!("xmlns:{p}"),
                 None => "xmlns".to_string(),
             };
-            ui.label(RichText::new(name).color(SYN_PI));
+            ui.label(RichText::new(name).color(c().syn_pi));
         });
-        ui.label(RichText::new(&d.uri).color(MUTED));
+        ui.label(RichText::new(&d.uri).color(c().muted));
         ui.end_row();
     }
     for (i, a) in n.attributes.iter().enumerate() {
@@ -540,12 +540,12 @@ fn content_rows(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId, depth: usize) {
             }
             let fill = fill_for(cx, el, Some(i));
             let resp = egui::Frame::new()
-                .fill(if fill == Color32::TRANSPARENT { GRID_ATTR_BG } else { fill })
+                .fill(if fill == Color32::TRANSPARENT { c().grid_attr_bg } else { fill })
                 .inner_margin(egui::Margin::symmetric(3, 1))
                 .corner_radius(2)
                 .show(ui, |ui| {
                     ui.add(
-                        egui::Label::new(RichText::new(a.name.display()).color(SYN_ATTR))
+                        egui::Label::new(RichText::new(a.name.display()).color(c().syn_attr))
                             .sense(Sense::click())
                             .selectable(false),
                     )
@@ -562,7 +562,7 @@ fn content_rows(ui: &mut egui::Ui, cx: &mut Cx, el: NodeId, depth: usize) {
                         start_edit(cx, name_key.clone(), EditTarget::AttrName(el, i), a.name.display());
                         ui.close();
                     }
-                    if ui.button(RichText::new("Eliminar atributo").color(ERROR)).clicked() {
+                    if ui.button(RichText::new(with_icon(icon::TRASH, "Eliminar atributo")).color(c().error)).clicked() {
                         cx.actions.push(GridAction::Patch(vec![edit::delete_attribute(cx.source, doc, el, i)]));
                         ui.close();
                     }
@@ -634,7 +634,7 @@ fn other_row(ui: &mut egui::Ui, cx: &mut Cx, id: NodeId) {
             icon(ui, Icon::Comment);
         } else {
             icon(ui, Icon::Pi);
-            ui.label(RichText::new(&n.name.local).color(SYN_PI));
+            ui.label(RichText::new(&n.name.local).color(c().syn_pi));
         }
     });
     let key = cx.keys[id].clone();
@@ -662,11 +662,11 @@ fn group_row(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize) {
         }
         icon(ui, Icon::Table);
         let resp = ui.add(
-            egui::Label::new(RichText::new(cx.doc.node(first).name.display()).color(SYN_ELEMENT).strong())
+            egui::Label::new(RichText::new(cx.doc.node(first).name.display()).color(c().syn_element).strong())
                 .sense(Sense::click())
                 .selectable(false),
         );
-        ui.label(RichText::new(format!("({})", items.len())).color(MUTED));
+        ui.label(RichText::new(format!("({})", items.len())).color(c().muted));
         if resp.double_clicked() {
             cx.actions.push(GridAction::Toggle(gkey.clone(), depth));
         }
@@ -679,7 +679,7 @@ fn group_row(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize) {
         });
     });
     if !expanded {
-        ui.label(RichText::new(format!("{} elementos", items.len())).color(MUTED).italics());
+        ui.label(RichText::new(format!("{} elementos", items.len())).color(c().muted).italics());
     } else if as_list {
         block(ui, &gkey, |ui| {
             for &it in items {
@@ -720,8 +720,8 @@ fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &
     cols.extend(child_cols);
 
     egui::Frame::new()
-        .stroke(Stroke::new(1.0, GRID_BORDER))
-        .fill(GRID_CELL_BG)
+        .stroke(Stroke::new(1.0, c().grid_border))
+        .fill(c().grid_cell_bg)
         .inner_margin(egui::Margin::same(2))
         .corner_radius(2)
         .show(ui, |ui| {
@@ -733,14 +733,14 @@ fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &
                 .show(ui, |ui| {
                     // Cabecera
                     ui.label("");
-                    for c in &cols {
-                        let text = match c {
-                            Col::Attr(q) => RichText::new(format!("= {}", q.display())).color(SYN_ATTR),
-                            Col::Text => RichText::new("Abc").color(SYN_TEXT),
-                            Col::Child(q) => RichText::new(format!("‹› {}", q.display())).color(SYN_ELEMENT),
+                    for col in &cols {
+                        let text = match col {
+                            Col::Attr(q) => RichText::new(format!("= {}", q.display())).color(c().syn_attr),
+                            Col::Text => RichText::new("Abc").color(c().syn_text),
+                            Col::Child(q) => RichText::new(format!("‹› {}", q.display())).color(c().syn_element),
                         };
                         egui::Frame::new()
-                            .fill(GRID_TABLE_HEADER)
+                            .fill(c().grid_table_header)
                             .inner_margin(egui::Margin::symmetric(4, 1))
                             .corner_radius(2)
                             .show(ui, |ui| ui.label(text.strong()));
@@ -749,12 +749,12 @@ fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &
                     for (row, &it) in items.iter().enumerate().take(MAX_TABLE_ROWS) {
                         let fill = fill_for(cx, it, None);
                         let resp = egui::Frame::new()
-                            .fill(if fill == Color32::TRANSPARENT { GRID_TABLE_HEADER } else { fill })
+                            .fill(if fill == Color32::TRANSPARENT { c().grid_table_header } else { fill })
                             .inner_margin(egui::Margin::symmetric(4, 1))
                             .corner_radius(2)
                             .show(ui, |ui| {
                                 ui.add(
-                                    egui::Label::new(RichText::new((row + 1).to_string()).color(MUTED).monospace())
+                                    egui::Label::new(RichText::new((row + 1).to_string()).color(c().muted).monospace())
                                         .sense(Sense::click())
                                         .selectable(false),
                                 )
@@ -764,8 +764,8 @@ fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &
                             cx.actions.push(GridAction::Select(it, None));
                         }
                         resp.context_menu(|ui| element_menu(ui, cx, it));
-                        for c in &cols {
-                            table_cell(ui, cx, it, c, depth);
+                        for col in &cols {
+                            table_cell(ui, cx, it, col, depth);
                         }
                         ui.end_row();
                     }
@@ -773,7 +773,7 @@ fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &
                         ui.label("");
                         ui.label(
                             RichText::new(format!("… y {} filas más", items.len() - MAX_TABLE_ROWS))
-                                .color(MUTED)
+                                .color(c().muted)
                                 .italics(),
                         );
                         ui.end_row();
@@ -810,28 +810,28 @@ fn table_cell(ui: &mut egui::Ui, cx: &mut Cx, it: NodeId, col: &Col, depth: usiz
                     ui.label("");
                 }
                 1 if doc.is_simple_element(cs[0]) && doc.node(cs[0]).attributes.is_empty() => {
-                    let c = cs[0];
-                    let v = doc.simple_text(c);
-                    let ck = cx.keys[c].clone();
-                    value_cell(ui, cx, format!("{ck}#texto"), EditTarget::ElementText(c), &v, c, None);
+                    let hijo = cs[0];
+                    let v = doc.simple_text(hijo);
+                    let ck = cx.keys[hijo].clone();
+                    value_cell(ui, cx, format!("{ck}#texto"), EditTarget::ElementText(hijo), &v, hijo, None);
                 }
                 1 => {
-                    let c = cs[0];
-                    let ck = cx.keys[c].clone();
+                    let hijo = cs[0];
+                    let ck = cx.keys[hijo].clone();
                     let expanded = cx.st.is_expanded(&ck, depth + 1);
                     if expanded {
                         top(ui, |ui| {
                             if toggle(ui, true).clicked() {
                                 cx.actions.push(GridAction::Toggle(ck.clone(), depth + 1));
                             }
-                            block(ui, &ck, |ui| content_rows(ui, cx, c, depth + 1));
+                            block(ui, &ck, |ui| content_rows(ui, cx, hijo, depth + 1));
                         });
                     } else {
                         top(ui, |ui| {
                             if toggle(ui, false).clicked() {
                                 cx.actions.push(GridAction::Toggle(ck.clone(), depth + 1));
                             }
-                            ui.label(RichText::new(summary(doc, c)).color(MUTED).italics());
+                            ui.label(RichText::new(summary(doc, hijo)).color(c().muted).italics());
                         });
                     }
                 }

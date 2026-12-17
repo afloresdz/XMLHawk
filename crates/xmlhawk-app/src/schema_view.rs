@@ -115,7 +115,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Option<NodeId> {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         ui.heading(format!("Grupo de atributos «{}»", g.name));
                         if let Some(d) = &g.doc {
-                            ui.label(RichText::new(d).italics().color(MUTED));
+                            ui.label(RichText::new(d).italics().color(c().muted));
                         }
                         let ct = xmlhawk_core::xsd::ComplexType { attributes: g.attributes.clone(), ..Default::default() };
                         attributes_table(ui, &st.schema.effective_attributes(&ct, 0));
@@ -163,7 +163,7 @@ fn components_list(ui: &mut egui::Ui, st: &SchemaState, acts: &mut Vec<Act>) {
     ui.add_space(4.0);
     ui.label(RichText::new("Componentes globales").strong());
     if let Some(ns) = &st.schema.target_ns {
-        ui.label(RichText::new(format!("Espacio de nombres: {ns}")).small().color(MUTED));
+        ui.label(RichText::new(format!("Espacio de nombres: {ns}")).small().color(c().muted));
     }
     ui.separator();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -188,13 +188,13 @@ fn components_list(ui: &mut egui::Ui, st: &SchemaState, acts: &mut Vec<Act>) {
                     }
                 });
         };
-        section(ui, "Elementos", Component::Element, s.elements.iter().map(|e| e.name.clone()).collect(), SYN_ELEMENT, "‹›");
+        section(ui, "Elementos", Component::Element, s.elements.iter().map(|e| e.name.clone()).collect(), c().syn_element, "‹›");
         section(
             ui,
             "Tipos complejos",
             Component::ComplexType,
             s.complex_types.iter().map(|t| t.name.clone().unwrap_or_default()).collect(),
-            DIA_TYPE_STROKE,
+            c().dia_type_stroke,
             "CT",
         );
         section(
@@ -202,31 +202,31 @@ fn components_list(ui: &mut egui::Ui, st: &SchemaState, acts: &mut Vec<Act>) {
             "Tipos simples",
             Component::SimpleType,
             s.simple_types.iter().map(|t| t.name.clone().unwrap_or_default()).collect(),
-            SYN_VALUE,
+            c().syn_value,
             "ST",
         );
-        section(ui, "Grupos", Component::Group, s.groups.iter().map(|g| g.name.clone()).collect(), DIA_COMPOSITOR_STROKE, "G");
+        section(ui, "Grupos", Component::Group, s.groups.iter().map(|g| g.name.clone()).collect(), c().dia_compositor_stroke, "G");
         section(
             ui,
             "Grupos de atributos",
             Component::AttributeGroup,
             s.attribute_groups.iter().map(|g| g.name.clone()).collect(),
-            SYN_ATTR,
+            c().syn_attr,
             "=",
         );
         if !s.includes.is_empty() {
             ui.separator();
-            ui.label(RichText::new("Esquemas incluidos o importados:").small().color(MUTED));
+            ui.label(RichText::new("Esquemas incluidos o importados:").small().color(c().muted));
             for i in &s.includes {
                 let kind = match i.kind {
                     xmlhawk_core::xsd::IncludeKind::Import => "importa",
                     _ => "incluye",
                 };
                 let what = i.location.clone().or_else(|| i.namespace.clone()).unwrap_or_default();
-                ui.label(RichText::new(format!("• {kind} {what}")).small().color(MUTED));
+                ui.label(RichText::new(format!("• {kind} {what}")).small().color(c().muted));
             }
             ui.label(
-                RichText::new("(se usan al validar con F8; todavía no se dibujan en el diagrama)").small().italics().color(MUTED),
+                RichText::new("(se usan al validar con F8; todavía no se dibujan en el diagrama)").small().italics().color(c().muted),
             );
         }
     });
@@ -254,13 +254,13 @@ fn toolbar(ui: &mut egui::Ui, st: &mut SchemaState, acts: &mut Vec<Act>) {
         };
         ui.label(RichText::new(title.unwrap_or_else(|| "Elige un componente".into())).strong().size(15.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("+").on_hover_text("Acercar (Ctrl + rueda)").clicked() {
+            if ui.button(icon::ZOOM_IN).on_hover_text("Acercar (Ctrl + rueda)").clicked() {
                 st.zoom = (st.zoom * 1.15).min(3.0);
             }
             if ui.button(format!("{:.0} %", st.zoom * 100.0)).on_hover_text("Tamaño real").clicked() {
                 st.zoom = 1.0;
             }
-            if ui.button("−").on_hover_text("Alejar (Ctrl + rueda)").clicked() {
+            if ui.button(icon::ZOOM_OUT).on_hover_text("Alejar (Ctrl + rueda)").clicked() {
                 st.zoom = (st.zoom / 1.15).max(0.3);
             }
             ui.separator();
@@ -302,14 +302,14 @@ pub fn simple_type_details(ui: &mut egui::Ui, t: &SimpleType) {
     if !t.facets.is_empty() {
         egui::Grid::new(("facetas", t.node)).striped(true).show(ui, |ui| {
             for (f, v) in &t.facets {
-                ui.label(RichText::new(facet_label(f)).color(MUTED));
+                ui.label(RichText::new(facet_label(f)).color(c().muted));
                 ui.label(RichText::new(v).monospace());
                 ui.end_row();
             }
         });
     }
     if !t.enumeration.is_empty() {
-        ui.label(RichText::new("Valores permitidos:").color(MUTED));
+        ui.label(RichText::new("Valores permitidos:").color(c().muted));
         for v in &t.enumeration {
             ui.label(RichText::new(format!("• {v}")).monospace());
         }
@@ -319,7 +319,7 @@ pub fn simple_type_details(ui: &mut egui::Ui, t: &SimpleType) {
 fn simple_type_card(ui: &mut egui::Ui, t: &SimpleType, acts: &mut Vec<Act>) {
     ui.add_space(6.0);
     if let Some(d) = &t.doc {
-        ui.label(RichText::new(d).italics().color(MUTED));
+        ui.label(RichText::new(d).italics().color(c().muted));
         ui.add_space(4.0);
     }
     simple_type_details(ui, t);
@@ -339,7 +339,7 @@ pub fn attributes_table(ui: &mut egui::Ui, attrs: &[xmlhawk_core::xsd::Attribute
         ui.label(RichText::new("Uso").strong());
         ui.end_row();
         for a in attrs {
-            ui.label(RichText::new(&a.name).color(SYN_ATTR));
+            ui.label(RichText::new(&a.name).color(c().syn_attr));
             ui.label(a.type_ref.as_ref().map(|t| t.display.clone()).unwrap_or_else(|| "—".into()));
             let uso = match a.use_ {
                 Use::Required => "obligatorio",
@@ -408,7 +408,7 @@ impl Painter<'_> {
         let has_children = self.schema.has_children(node);
         let occurs = node.occurs();
         let (name, box_w, box_h) = match &node.kind {
-            DKind::Compositor { .. } => (self.text("", 12.0, MUTED), 46.0 * z, 22.0 * z),
+            DKind::Compositor { .. } => (self.text("", 12.0, c().muted), 46.0 * z, 22.0 * z),
             _ => {
                 let label = match &node.kind {
                     DKind::GroupRef { reference, .. } => format!("grupo {}", reference.display),
@@ -416,7 +416,7 @@ impl Painter<'_> {
                     _ => node.name(),
                 };
                 let strong = matches!(node.kind, DKind::Element { .. } | DKind::ComplexType { .. } | DKind::Group { .. });
-                let color = if strong { Color32::from_rgb(0x12, 0x2b, 0x4a) } else { SYN_TEXT };
+                let color = if strong { c().dia_name } else { c().syn_text };
                 let g = self.text(&label, 13.0, color);
                 let extra = if has_children || node.recursive { EXP_R * 2.0 + 6.0 } else { 0.0 } * z;
                 let w = (g.size().x + PAD_X * 2.0 * z + extra).max(64.0 * z);
@@ -432,8 +432,8 @@ impl Painter<'_> {
             DKind::ComplexType { ty } if self.show_types => ty.base.as_ref().map(|b| format!("extiende {}", b.display)),
             _ => None,
         };
-        let info_left = type_label.map(|t| self.text(&t, 11.0, MUTED));
-        let info_right = (!occurs.is_default()).then(|| self.text(&occurs.label(), 11.0, SYN_ELEMENT));
+        let info_left = type_label.map(|t| self.text(&t, 11.0, c().muted));
+        let info_right = (!occurs.is_default()).then(|| self.text(&occurs.label(), 11.0, c().syn_element));
         let info_h = info_left
             .as_ref()
             .map(|g| g.size().y)
@@ -454,7 +454,7 @@ impl Painter<'_> {
         };
         let doc = doc_text
             .filter(|_| self.show_docs)
-            .map(|d| self.wrapped(&d, 11.0, Color32::from_rgb(0x55, 0x60, 0x6e), (block.x).max(200.0 * z)));
+            .map(|d| self.wrapped(&d, 11.0, c().dia_doc, (block.x).max(200.0 * z)));
         if let Some(g) = &doc {
             block.x = block.x.max(g.size().x);
             block.y += g.size().y + 2.0 * z;
@@ -470,11 +470,11 @@ impl Painter<'_> {
                 let mut h = 16.0 * z;
                 for a in &list {
                     let required = a.use_ == Use::Required;
-                    let n = self.text(&a.name, 12.0, if required { SYN_ATTR } else { Color32::from_rgb(0xa8, 0x7a, 0x55) });
+                    let n = self.text(&a.name, 12.0, if required { c().syn_attr } else { c().dia_attr_optional });
                     let t = self.text(
                         &a.type_ref.as_ref().map(|t| t.display.clone()).unwrap_or_default(),
                         11.0,
-                        MUTED,
+                        c().muted,
                     );
                     w = w.max(n.size().x + t.size().x + 30.0 * z);
                     h += n.size().y.max(t.size().y) + 2.0 * z;
@@ -552,7 +552,7 @@ impl Painter<'_> {
             let mut y = origin.y + (lay.subtree.y - lay.children_h) / 2.0;
             let bus_x = origin.x + lay.block.x + H_GAP * z / 2.0;
             let start_x = box_rect.right() + if lay.has_children { EXP_R * 2.0 * z } else { 0.0 };
-            let line = Stroke::new(1.2 * z.max(0.6), DIA_LINE);
+            let line = Stroke::new(1.2 * z.max(0.6), c().dia_line);
             let mut ys = vec![box_rect.center().y];
             if let Some(cs) = &node.children {
                 for (i, (c, cl)) in cs.iter().zip(&lay.children).enumerate() {
@@ -571,12 +571,12 @@ impl Painter<'_> {
 
         // Caja del nodo
         let (fill, stroke_color) = match &node.kind {
-            DKind::Element { .. } => (DIA_ELEMENT_FILL, DIA_ELEMENT_STROKE),
-            DKind::ComplexType { .. } | DKind::Group { .. } | DKind::GroupRef { .. } => (DIA_TYPE_FILL, DIA_TYPE_STROKE),
-            DKind::Compositor { .. } => (DIA_COMPOSITOR_FILL, DIA_COMPOSITOR_STROKE),
-            DKind::Any { .. } => (Color32::WHITE, DIA_COMPOSITOR_STROKE),
+            DKind::Element { .. } => (c().dia_element_fill, c().dia_element_stroke),
+            DKind::ComplexType { .. } | DKind::Group { .. } | DKind::GroupRef { .. } => (c().dia_type_fill, c().dia_type_stroke),
+            DKind::Compositor { .. } => (c().dia_compositor_fill, c().dia_compositor_stroke),
+            DKind::Any { .. } => (c().dia_canvas, c().dia_compositor_stroke),
         };
-        let stroke = Stroke::new(if is_selected { 2.4 } else { 1.2 } * z.max(0.6), if is_selected { DIA_SELECTED } else { stroke_color });
+        let stroke = Stroke::new(if is_selected { 2.4 } else { 1.2 } * z.max(0.6), if is_selected { c().dia_selected } else { stroke_color });
         let radius = if matches!(node.kind, DKind::Compositor { .. }) { 11.0 * z } else { 3.0 * z };
         if occurs.is_repeating() {
             let back = box_rect.translate(vec2(3.5 * z, 3.5 * z));
@@ -595,13 +595,13 @@ impl Painter<'_> {
         match &node.kind {
             DKind::Compositor { kind, .. } => self.compositor_icon(&p, box_rect, *kind),
             _ => {
-                p.galley(pos2(box_rect.left() + PAD_X * z, box_rect.center().y - lay.name.size().y / 2.0), lay.name.clone(), SYN_TEXT);
+                p.galley(pos2(box_rect.left() + PAD_X * z, box_rect.center().y - lay.name.size().y / 2.0), lay.name.clone(), c().syn_text);
                 if matches!(node.kind, DKind::ComplexType { .. } | DKind::Group { .. }) {
                     // Franja lateral para distinguir tipos y grupos.
                     p.rect_filled(
                         Rect::from_min_size(box_rect.min, vec2(4.0 * z, box_rect.height())),
                         egui::CornerRadius { nw: (3.0 * z) as u8, sw: (3.0 * z) as u8, ne: 0, se: 0 },
-                        DIA_TYPE_STROKE,
+                        c().dia_type_stroke,
                     );
                 }
             }
@@ -609,17 +609,17 @@ impl Painter<'_> {
 
         // Expandir / contraer
         if lay.has_children || node.recursive {
-            let c = pos2(box_rect.right() - EXP_R * z - 4.0 * z, box_rect.center().y);
-            let c = if matches!(node.kind, DKind::Compositor { .. }) { pos2(box_rect.right() + EXP_R * z, c.y) } else { c };
-            let er = Rect::from_center_size(c, vec2(EXP_R * 2.0 * z, EXP_R * 2.0 * z));
+            let ctr = pos2(box_rect.right() - EXP_R * z - 4.0 * z, box_rect.center().y);
+            let ctr = if matches!(node.kind, DKind::Compositor { .. }) { pos2(box_rect.right() + EXP_R * z, ctr.y) } else { ctr };
+            let er = Rect::from_center_size(ctr, vec2(EXP_R * 2.0 * z, EXP_R * 2.0 * z));
             if node.recursive {
-                p.text(c, egui::Align2::CENTER_CENTER, "↻", self.font(11.0), MUTED);
+                p.text(ctr, egui::Align2::CENTER_CENTER, "↻", self.font(11.0), c().muted);
             } else {
-                p.circle_filled(c, EXP_R * z, Color32::WHITE);
-                p.circle_stroke(c, EXP_R * z, Stroke::new(1.0, stroke_color));
-                p.line_segment([c - vec2(3.0 * z, 0.0), c + vec2(3.0 * z, 0.0)], Stroke::new(1.3, stroke_color));
+                p.circle_filled(ctr, EXP_R * z, c().dia_canvas);
+                p.circle_stroke(ctr, EXP_R * z, Stroke::new(1.0, stroke_color));
+                p.line_segment([ctr - vec2(3.0 * z, 0.0), ctr + vec2(3.0 * z, 0.0)], Stroke::new(1.3, stroke_color));
                 if !node.expanded {
-                    p.line_segment([c - vec2(0.0, 3.0 * z), c + vec2(0.0, 3.0 * z)], Stroke::new(1.3, stroke_color));
+                    p.line_segment([ctr - vec2(0.0, 3.0 * z), ctr + vec2(0.0, 3.0 * z)], Stroke::new(1.3, stroke_color));
                 }
                 let id = ui.scope_id().with(("exp", path.clone()));
                 if ui.interact(er.expand(2.0), id, Sense::click()).on_hover_text(if node.expanded { "Contraer" } else { "Expandir" }).clicked() {
@@ -631,29 +631,29 @@ impl Painter<'_> {
         // Información bajo la caja
         let mut y = box_rect.bottom() + 2.0 * z;
         if let Some(g) = &lay.info_left {
-            p.galley(pos2(box_rect.left(), y), g.clone(), MUTED);
+            p.galley(pos2(box_rect.left(), y), g.clone(), c().muted);
         }
         if let Some(g) = &lay.info_right {
-            p.galley(pos2(box_rect.left() + lay.block.x.max(box_rect.width()) - g.size().x, y), g.clone(), SYN_ELEMENT);
+            p.galley(pos2(box_rect.left() + lay.block.x.max(box_rect.width()) - g.size().x, y), g.clone(), c().syn_element);
         }
         let info_h = lay.info_left.iter().chain(lay.info_right.iter()).map(|g| g.size().y).fold(0.0, f32::max);
         if info_h > 0.0 {
             y += info_h + 2.0 * z;
         }
         if let Some(g) = &lay.doc {
-            p.galley(pos2(box_rect.left(), y), g.clone(), MUTED);
+            p.galley(pos2(box_rect.left(), y), g.clone(), c().muted);
         }
         if let Some(r) = lay.attrs_rect_rel {
             let r = r.translate(block_min.to_vec2());
-            p.rect_filled(r, 3.0 * z, DIA_ATTR_FILL);
-            p.rect_stroke(r, 3.0 * z, Stroke::new(1.0, DIA_ATTR_STROKE), egui::StrokeKind::Inside);
-            p.text(pos2(r.left() + 6.0 * z, r.top() + 2.0 * z), egui::Align2::LEFT_TOP, "atributos", self.font(10.0), DIA_ATTR_STROKE);
+            p.rect_filled(r, 3.0 * z, c().dia_attr_fill);
+            p.rect_stroke(r, 3.0 * z, Stroke::new(1.0, c().dia_attr_stroke), egui::StrokeKind::Inside);
+            p.text(pos2(r.left() + 6.0 * z, r.top() + 2.0 * z), egui::Align2::LEFT_TOP, "atributos", self.font(10.0), c().dia_attr_stroke);
             let mut ay = r.top() + 16.0 * z;
             for (n, t, required) in &lay.attrs {
                 let mark = if *required { "=" } else { "?" };
-                p.text(pos2(r.left() + 6.0 * z, ay), egui::Align2::LEFT_TOP, mark, self.font(11.0), DIA_ATTR_STROKE);
-                p.galley(pos2(r.left() + 18.0 * z, ay), n.clone(), SYN_ATTR);
-                p.galley(pos2(r.right() - t.size().x - 6.0 * z, ay), t.clone(), MUTED);
+                p.text(pos2(r.left() + 6.0 * z, ay), egui::Align2::LEFT_TOP, mark, self.font(11.0), c().dia_attr_stroke);
+                p.galley(pos2(r.left() + 18.0 * z, ay), n.clone(), c().syn_attr);
+                p.galley(pos2(r.right() - t.size().x - 6.0 * z, ay), t.clone(), c().muted);
                 ay += n.size().y.max(t.size().y) + 2.0 * z;
             }
         }
@@ -722,28 +722,28 @@ impl Painter<'_> {
 
     fn compositor_icon(&self, p: &egui::Painter, r: Rect, kind: CompositorKind) {
         let z = self.z;
-        let c = r.center();
-        let s = Stroke::new(1.4 * z.max(0.6), DIA_COMPOSITOR_STROKE);
+        let ctr = r.center();
+        let s = Stroke::new(1.4 * z.max(0.6), c().dia_compositor_stroke);
         match kind {
             CompositorKind::Sequence => {
-                p.line_segment([c - vec2(14.0 * z, 0.0), c + vec2(14.0 * z, 0.0)], s);
+                p.line_segment([ctr - vec2(14.0 * z, 0.0), ctr + vec2(14.0 * z, 0.0)], s);
                 for dx in [-8.0, 0.0, 8.0] {
-                    p.rect_filled(Rect::from_center_size(c + vec2(dx * z, 0.0), vec2(4.0 * z, 4.0 * z)), 0.0, DIA_COMPOSITOR_STROKE);
+                    p.rect_filled(Rect::from_center_size(ctr + vec2(dx * z, 0.0), vec2(4.0 * z, 4.0 * z)), 0.0, c().dia_compositor_stroke);
                 }
             }
             CompositorKind::Choice => {
-                let a = c - vec2(14.0 * z, 0.0);
-                let m = c - vec2(3.0 * z, 0.0);
+                let a = ctr - vec2(14.0 * z, 0.0);
+                let m = ctr - vec2(3.0 * z, 0.0);
                 p.line_segment([a, m], s);
-                p.line_segment([m, c + vec2(7.0 * z, -6.0 * z)], s);
+                p.line_segment([m, ctr + vec2(7.0 * z, -6.0 * z)], s);
                 for dy in [-6.0, 0.0, 6.0] {
-                    p.circle_filled(c + vec2(11.0 * z, dy * z), 1.8 * z, DIA_COMPOSITOR_STROKE);
+                    p.circle_filled(ctr + vec2(11.0 * z, dy * z), 1.8 * z, c().dia_compositor_stroke);
                 }
             }
             CompositorKind::All => {
                 for dy in [-5.0, 0.0, 5.0] {
-                    p.line_segment([c + vec2(-8.0 * z, dy * z), c + vec2(10.0 * z, dy * z)], s);
-                    p.circle_filled(c + vec2(-12.0 * z, dy * z), 1.8 * z, DIA_COMPOSITOR_STROKE);
+                    p.line_segment([ctr + vec2(-8.0 * z, dy * z), ctr + vec2(10.0 * z, dy * z)], s);
+                    p.circle_filled(ctr + vec2(-12.0 * z, dy * z), 1.8 * z, c().dia_compositor_stroke);
                 }
             }
         }
@@ -753,7 +753,7 @@ impl Painter<'_> {
 fn canvas(ui: &mut egui::Ui, st: &mut SchemaState, tab_id: u64, acts: &mut Vec<Act>) {
     let Some(root) = st.root.as_ref() else {
         ui.add_space(20.0);
-        ui.vertical_centered(|ui| ui.label(RichText::new("Elige un elemento, tipo o grupo a la izquierda.").color(MUTED)));
+        ui.vertical_centered(|ui| ui.label(RichText::new("Elige un elemento, tipo o grupo a la izquierda.").color(c().muted)));
         return;
     };
     // Zoom con Ctrl + rueda sobre el lienzo.
@@ -781,7 +781,7 @@ fn canvas(ui: &mut egui::Ui, st: &mut SchemaState, tab_id: u64, acts: &mut Vec<A
             while x < clip.right() {
                 let mut y = rect.top() + ((clip.top() - rect.top()) / step).floor() * step;
                 while y < clip.bottom() {
-                    ui.painter().circle_filled(pos2(x, y), 1.0, DIA_GRID_DOT);
+                    ui.painter().circle_filled(pos2(x, y), 1.0, c().dia_grid_dot);
                     y += step;
                 }
                 x += step;
@@ -796,21 +796,21 @@ fn canvas(ui: &mut egui::Ui, st: &mut SchemaState, tab_id: u64, acts: &mut Vec<A
 /// Detalles de la caja seleccionada, para el panel de información.
 pub fn selected_info(ui: &mut egui::Ui, st: &SchemaState) -> Option<NodeId> {
     let (Some(root), Some(path)) = (st.root.as_ref(), st.selected.as_ref()) else {
-        ui.label(RichText::new("Selecciona una caja del diagrama.").color(MUTED));
+        ui.label(RichText::new("Selecciona una caja del diagrama.").color(c().muted));
         return None;
     };
     let node = node_at(root, path)?;
     let s = &st.schema;
     let mut jump = None;
     let kv = |ui: &mut egui::Ui, k: &str, v: String| {
-        ui.label(RichText::new(k).color(MUTED));
+        ui.label(RichText::new(k).color(c().muted));
         ui.label(v);
         ui.end_row();
     };
     match &node.kind {
         DKind::Element { decl } => {
             let d = s.resolve_element(decl);
-            ui.label(RichText::new(format!("‹› {}", d.name)).color(SYN_ELEMENT).strong().size(15.0));
+            ui.label(RichText::new(format!("‹› {}", d.name)).color(c().syn_element).strong().size(15.0));
             egui::Grid::new("info-elem").num_columns(2).show(ui, |ui| {
                 kv(ui, "Tipo", s.type_label(d).unwrap_or_else(|| "(anónimo)".into()));
                 kv(ui, "Apariciones", decl.occurs.label());

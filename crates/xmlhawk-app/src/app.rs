@@ -6,7 +6,7 @@ use crate::schema_view;
 use crate::tab::{schema_issues, DocTab, Encoding, ValidationKind, ValidationState, View};
 use crate::validation::{self as schemas, Source};
 use crate::text_view::{self, HighlightCache};
-use crate::theme::{self, *};
+use crate::theme::{self, icon, with_icon, *};
 use crate::outline;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use xmlhawk_core::doc::{Document, NodeId, NodeKind};
@@ -45,11 +45,13 @@ struct Settings {
     recent: Vec<String>,
     show_left: bool,
     show_bottom: bool,
+    /// Tema oscuro (el de la marca) o claro.
+    dark: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { recent: Vec::new(), show_left: true, show_bottom: true }
+        Settings { recent: Vec::new(), show_left: true, show_bottom: true, dark: true }
     }
 }
 
@@ -97,8 +99,8 @@ fn now() -> String {
 
 impl XmlHawkApp {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Self {
-        theme::apply(&cc.egui_ctx);
         let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
+        theme::setup(&cc.egui_ctx, settings.dark);
         let mut app = XmlHawkApp {
             tabs: Vec::new(),
             active: 0,
@@ -556,22 +558,22 @@ impl XmlHawkApp {
                     RichText::new(
                         "Pulsa F8 para validar el documento contra su esquema XSD. En un XSD, F8 comprueba que todas sus referencias se resuelven.",
                     )
-                    .color(MUTED),
+                    .color(c().muted),
                 );
-                if ui.button("✔ Validar (F8)").clicked() {
+                if ui.add(theme::primary_button(with_icon(icon::VALIDATE, "Validar (F8)"))).clicked() {
                     rerun = true;
                 }
             }
             Some(v) => {
                 ui.horizontal(|ui| {
                     if let Some(e) = &v.load_error {
-                        ui.colored_label(WARN, format!("⚠ {e}"));
+                        ui.colored_label(c().warn, format!("⚠ {e}"));
                     } else if v.issues.is_empty() {
                         let text = match v.kind {
                             ValidationKind::Instance => format!("✔ Válido según {}", v.label),
                             ValidationKind::SchemaCheck => "✔ Esquema correcto: todas las referencias se resuelven".to_string(),
                         };
-                        ui.colored_label(OK, text);
+                        ui.colored_label(c().ok, text);
                     } else {
                         let n = v.issues.len();
                         let what = if n == 1 { "1 error".to_string() } else { format!("{n} errores") };
@@ -579,18 +581,18 @@ impl XmlHawkApp {
                             ValidationKind::Instance => format!("✖ {what} según {}", v.label),
                             ValidationKind::SchemaCheck => format!("✖ {what} en el esquema"),
                         };
-                        ui.colored_label(ERROR, RichText::new(text).strong());
+                        ui.colored_label(c().error, RichText::new(text).strong());
                     }
                     if v.stale {
-                        ui.label(RichText::new("(sin actualizar: el texto tiene errores de formato)").small().color(MUTED));
+                        ui.label(RichText::new("(sin actualizar: el texto tiene errores de formato)").small().color(c().muted));
                     } else if v.schema.is_some() {
-                        ui.label(RichText::new("· se actualiza al editar").small().color(MUTED));
+                        ui.label(RichText::new("· se actualiza al editar").small().color(c().muted));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Quitar marcas").clicked() {
+                        if ui.small_button(with_icon(icon::ERASE, "Quitar marcas")).clicked() {
                             clear = true;
                         }
-                        if ui.small_button("Volver a validar").clicked() {
+                        if ui.small_button(with_icon(icon::REFRESH, "Volver a validar")).clicked() {
                             rerun = true;
                         }
                     });
@@ -608,8 +610,8 @@ impl XmlHawkApp {
                                     None => n.range.start,
                                 };
                                 let lc = doc.lines.line_col(&tab.source, pos.min(tab.source.len()));
-                                ui.label(RichText::new("✖").color(ERROR));
-                                ui.label(RichText::new(format!("{}:{}", lc.line, lc.col)).monospace().color(MUTED));
+                                ui.label(RichText::new("✖").color(c().error));
+                                ui.label(RichText::new(format!("{}:{}", lc.line, lc.col)).monospace().color(c().muted));
                                 if ui
                                     .add(egui::Label::new(&issue.message).sense(egui::Sense::click()))
                                     .on_hover_text(doc.xpath_of(issue.node))
@@ -719,7 +721,7 @@ impl XmlHawkApp {
                 });
                 ui.menu_button("Recientes", |ui| {
                     if self.settings.recent.is_empty() {
-                        ui.label(RichText::new("(ninguno)").color(MUTED));
+                        ui.label(RichText::new("(ninguno)").color(c().muted));
                     }
                     for r in self.settings.recent.clone() {
                         if ui.button(&r).clicked() {
@@ -785,6 +787,10 @@ impl XmlHawkApp {
                 ui.separator();
                 ui.checkbox(&mut self.settings.show_left, "Panel de estructura e información");
                 ui.checkbox(&mut self.settings.show_bottom, "Panel de mensajes y XPath");
+                ui.separator();
+                if ui.checkbox(&mut self.settings.dark, "Tema oscuro").changed() {
+                    theme::set_dark(ui.ctx(), self.settings.dark);
+                }
             });
             ui.menu_button("XML", |ui| {
                 ui.set_min_width(260.0);
@@ -833,38 +839,47 @@ impl XmlHawkApp {
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            if ui.button("🗋 Nuevo").on_hover_text("Nuevo documento (Ctrl+N)").clicked() {
+            wordmark(ui, 17.0);
+            ui.add_space(10.0);
+            if ui.button(with_icon(icon::NEW, "Nuevo")).on_hover_text("Nuevo documento (Ctrl+N)").clicked() {
                 self.new_document();
             }
-            if ui.button("🗁 Abrir").on_hover_text("Abrir (Ctrl+O)").clicked() {
+            if ui.button(with_icon(icon::OPEN, "Abrir")).on_hover_text("Abrir (Ctrl+O)").clicked() {
                 self.open_dialog();
             }
-            if ui.button("💾 Guardar").on_hover_text("Guardar (Ctrl+S)").clicked() {
+            if ui.button(with_icon(icon::SAVE, "Guardar")).on_hover_text("Guardar (Ctrl+S)").clicked() {
                 self.save_active(false);
             }
             ui.separator();
             let (can_undo, can_redo) = self.tabs.get(self.active).map(|t| (t.can_undo(), t.can_redo())).unwrap_or((false, false));
-            if ui.add_enabled(can_undo, egui::Button::new("⟲")).on_hover_text("Deshacer (Ctrl+Z)").clicked() {
+            if ui.add_enabled(can_undo, egui::Button::new(icon::UNDO)).on_hover_text("Deshacer (Ctrl+Z)").clicked() {
                 self.tabs[self.active].undo();
             }
-            if ui.add_enabled(can_redo, egui::Button::new("⟳")).on_hover_text("Rehacer (Ctrl+Y)").clicked() {
+            if ui.add_enabled(can_redo, egui::Button::new(icon::REDO)).on_hover_text("Rehacer (Ctrl+Y)").clicked() {
                 self.tabs[self.active].redo();
             }
             ui.separator();
-            if ui.button("✔ Buen formato").on_hover_text("Comprobar que el XML está bien formado (F7)").clicked() {
+            if ui.button(with_icon(icon::CHECK, "Buen formato")).on_hover_text("Comprobar que el XML está bien formado (F7)").clicked() {
                 self.check_well_formed();
             }
-            if ui.button("✔ Validar").on_hover_text("Validar contra el esquema XSD (F8)").clicked() {
+            if ui.add(theme::primary_button(with_icon(icon::VALIDATE, "Validar"))).on_hover_text("Validar contra el esquema XSD (F8)").clicked() {
                 self.validate_active();
             }
-            if ui.button("☰ Formatear").on_hover_text("Formatear con sangría (Ctrl+Mayús+F)").clicked() {
+            if ui.button(with_icon(icon::FORMAT, "Formatear")).on_hover_text("Formatear con sangría (Ctrl+Mayús+F)").clicked() {
                 self.pretty_print();
             }
-            if ui.button("XPath").on_hover_text("Evaluar una expresión XPath 3.1 (F10)").clicked() {
+            if ui.button(with_icon(icon::SEARCH, "XPath")).on_hover_text("Evaluar una expresión XPath 3.1 (F10)").clicked() {
                 self.bottom = BottomTab::XPath;
                 self.settings.show_bottom = true;
                 self.focus_xpath = true;
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (glyph, tip) = if self.settings.dark { (icon::SUN, "Tema claro") } else { (icon::MOON, "Tema oscuro") };
+                if ui.button(glyph).on_hover_text(tip).clicked() {
+                    self.settings.dark = !self.settings.dark;
+                    theme::set_dark(ui.ctx(), self.settings.dark);
+                }
+            });
         });
     }
 
@@ -875,20 +890,18 @@ impl XmlHawkApp {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for (i, t) in self.tabs.iter().enumerate() {
                     let active = i == self.active;
-                    let fill = if active { egui::Color32::WHITE } else { egui::Color32::from_rgb(0xe6, 0xea, 0xf0) };
-                    egui::Frame::new()
+                    let fill = if active { c().tab_active_bg } else { c().tab_bg };
+                    let frame = egui::Frame::new()
                         .fill(fill)
-                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0xcf, 0xd6, 0xdf)))
                         .corner_radius(egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 })
-                        .inner_margin(egui::Margin::symmetric(8, 3))
+                        .inner_margin(egui::Margin { left: 10, right: 6, top: 5, bottom: 5 })
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                let kind = if t.is_xsd() { "XSD" } else { "XML" };
-                                ui.label(RichText::new(kind).small().color(if t.is_xsd() { DIA_TYPE_STROKE } else { ACCENT }));
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                let (glyph, color) = if t.is_xsd() { (icon::SCHEMA, c().warn) } else { (icon::FILE_CODE, c().info) };
+                                ui.label(RichText::new(glyph).color(color));
                                 let mut text = RichText::new(t.display_title());
-                                if active {
-                                    text = text.strong();
-                                }
+                                text = if active { text.color(c().text) } else { text.color(c().muted) };
                                 let r = ui.add(egui::Label::new(text).sense(egui::Sense::click()).selectable(false));
                                 let r = match &t.path {
                                     Some(p) => r.on_hover_text(p.display().to_string()),
@@ -900,11 +913,23 @@ impl XmlHawkApp {
                                 if r.middle_clicked() {
                                     close = Some(i);
                                 }
-                                if ui.add(egui::Button::new(RichText::new("×").color(MUTED)).frame(false)).on_hover_text("Cerrar").clicked() {
+                                if ui
+                                    .add(egui::Button::new(RichText::new(icon::CLOSE).size(12.0).color(c().muted)).frame(false))
+                                    .on_hover_text("Cerrar")
+                                    .clicked()
+                                {
                                     close = Some(i);
                                 }
                             });
                         });
+                    if active {
+                        // Pestaña activa: línea menta inferior.
+                        let r = frame.response.rect;
+                        ui.painter().line_segment(
+                            [egui::pos2(r.left(), r.bottom() - 1.0), egui::pos2(r.right(), r.bottom() - 1.0)],
+                            egui::Stroke::new(2.0, MINT),
+                        );
+                    }
                 }
             });
         });
@@ -916,9 +941,20 @@ impl XmlHawkApp {
     fn view_switch(&mut self, ui: &mut egui::Ui) {
         let Some(t) = self.tabs.get_mut(self.active) else { return };
         ui.horizontal(|ui| {
-            for (label, v) in [("Texto", View::Text), ("Cuadrícula", View::Grid), ("Esquema", View::Schema)] {
+            for (glyph, label, v) in [
+                (icon::CODE, "Texto", View::Text),
+                (icon::TABLE, "Cuadrícula", View::Grid),
+                (icon::SCHEMA, "Esquema", View::Schema),
+            ] {
                 let enabled = v != View::Schema || t.is_xsd();
-                let r = ui.add_enabled(enabled, egui::Button::selectable(t.view == v, label));
+                let r = ui.add_enabled(enabled, egui::Button::selectable(t.view == v, with_icon(glyph, label)));
+                if t.view == v {
+                    let rr = r.rect;
+                    ui.painter().line_segment(
+                        [egui::pos2(rr.left() + 4.0, rr.top()), egui::pos2(rr.right() - 4.0, rr.top())],
+                        egui::Stroke::new(2.0, MINT),
+                    );
+                }
                 let r = if v == View::Schema { r.on_disabled_hover_text("Disponible para documentos XSD") } else { r };
                 if r.clicked() {
                     t.view = v;
@@ -931,8 +967,12 @@ impl XmlHawkApp {
         if self.tabs.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() / 3.0);
-                ui.heading("XMLHawk");
-                ui.label(RichText::new("Editor XML gráfico").color(MUTED));
+                ui.scope(|ui| {
+                    ui.set_max_width(260.0);
+                    wordmark(ui, 34.0);
+                });
+                ui.label(RichText::new("Structure without limits.").font(theme::semibold(16.0)));
+                ui.label(RichText::new("The open-source XML workbench.").color(c().muted));
                 ui.add_space(10.0);
                 if ui.button("Abrir un documento…").clicked() {
                     self.open_dialog();
@@ -1031,12 +1071,12 @@ impl XmlHawkApp {
         let height = ui.available_height();
         let mut clicked = None;
         let mut jump = None;
-        ui.label(RichText::new("Estructura").strong());
+        ui.label(RichText::new(with_icon(icon::TREE, "Estructura")).font(theme::semibold(13.5)));
         ui.allocate_ui(egui::vec2(ui.available_width(), height * 0.55), |ui| {
             clicked = outline::show(ui, tab, reveal);
         });
         ui.separator();
-        ui.label(RichText::new("Información").strong());
+        ui.label(RichText::new(with_icon(icon::INFO, "Información")).font(theme::semibold(13.5)));
         egui::ScrollArea::vertical().id_salt("info").auto_shrink([false, false]).show(ui, |ui| {
             if tab.view == View::Schema {
                 if let Some(st) = &tab.schema {
@@ -1064,13 +1104,13 @@ impl XmlHawkApp {
     fn bottom_panel(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let n = self.messages.len();
-            ui.selectable_value(&mut self.bottom, BottomTab::Messages, format!("Mensajes ({n})"));
+            ui.selectable_value(&mut self.bottom, BottomTab::Messages, with_icon(icon::MESSAGES, &format!("Mensajes ({n})")));
             let vlabel = match self.tabs.get(self.active).and_then(|t| t.validation.as_ref()) {
                 Some(v) if !v.issues.is_empty() => format!("Validación ({})", v.issues.len()),
                 _ => "Validación".to_string(),
             };
-            ui.selectable_value(&mut self.bottom, BottomTab::Validation, vlabel);
-            ui.selectable_value(&mut self.bottom, BottomTab::XPath, "XPath / consulta");
+            ui.selectable_value(&mut self.bottom, BottomTab::Validation, with_icon(icon::VALIDATE, &vlabel));
+            ui.selectable_value(&mut self.bottom, BottomTab::XPath, with_icon(icon::SEARCH, "XPath / consulta"));
             if self.bottom == BottomTab::Messages {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("Limpiar").clicked() {
@@ -1095,18 +1135,18 @@ impl XmlHawkApp {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 if self.messages.is_empty() {
-                    ui.label(RichText::new("No hay mensajes.").color(MUTED));
+                    ui.label(RichText::new("No hay mensajes.").color(c().muted));
                 }
                 for m in &self.messages {
                     ui.horizontal(|ui| {
                         let (icon, color) = match m.level {
-                            Level::Info => ("ℹ", ACCENT),
-                            Level::Ok => ("✔", OK),
-                            Level::Warn => ("⚠", WARN),
-                            Level::Error => ("✖", ERROR),
+                            Level::Info => (icon::INFO, c().info),
+                            Level::Ok => (icon::CHECK, c().ok),
+                            Level::Warn => (icon::WARN, c().warn),
+                            Level::Error => (icon::ERROR, c().error),
                         };
                         ui.label(RichText::new(icon).color(color));
-                        ui.label(RichText::new(&m.time).small().monospace().color(MUTED));
+                        ui.label(RichText::new(&m.time).small().monospace().color(c().muted));
                         ui.label(&m.text);
                         if let (Some(t), Some(off)) = (m.tab, m.offset) {
                             if ui.link("ir al error").clicked() {
@@ -1141,7 +1181,7 @@ impl XmlHawkApp {
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 run = true;
             }
-            if ui.button("▶ Evaluar").clicked() {
+            if ui.add(theme::primary_button(with_icon(icon::PLAY, "Evaluar"))).clicked() {
                 run = true;
             }
         });
@@ -1152,26 +1192,26 @@ impl XmlHawkApp {
         let Some(result) = &tab.xpath.result else {
             ui.label(
                 RichText::new("Escribe una expresión y pulsa Intro. Los nodos encontrados se resaltan en la cuadrícula y en el texto.")
-                    .color(MUTED),
+                    .color(c().muted),
             );
             return;
         };
         let mut select = None;
         match result {
             Err(e) => {
-                ui.colored_label(ERROR, format!("✖ {e}"));
+                ui.colored_label(c().error, format!("✖ {e}"));
             }
             Ok(items) => {
                 ui.horizontal(|ui| {
                     let n = items.len();
                     let label = if n == 1 { "1 resultado".to_string() } else { format!("{n} resultados") };
                     ui.label(RichText::new(label).strong());
-                    ui.label(RichText::new(format!("en {:.1} ms", tab.xpath.elapsed_ms)).color(MUTED));
+                    ui.label(RichText::new(format!("en {:.1} ms", tab.xpath.elapsed_ms)).color(c().muted));
                     if let Some(ns) = &tab.xpath.default_ns {
                         ui.label(
                             RichText::new(format!("· espacio de nombres por defecto aplicado: {ns}"))
                                 .small()
-                                .color(MUTED),
+                                .color(c().muted),
                         );
                     }
                 });
@@ -1184,7 +1224,7 @@ impl XmlHawkApp {
                         ui.label(RichText::new("Ubicación").strong());
                         ui.end_row();
                         for (i, it) in items.iter().enumerate().take(2000) {
-                            ui.label(RichText::new((i + 1).to_string()).color(MUTED).monospace());
+                            ui.label(RichText::new((i + 1).to_string()).color(c().muted).monospace());
                             match (it, doc) {
                                 (XPathItem::Node(id), Some(doc)) => {
                                     let n = doc.node(*id);
@@ -1195,7 +1235,7 @@ impl XmlHawkApp {
                                         NodeKind::Pi => "instrucción",
                                         NodeKind::Root => "documento",
                                     };
-                                    ui.label(RichText::new(kind).color(SYN_ELEMENT));
+                                    ui.label(RichText::new(kind).color(c().syn_element));
                                     ui.label(short_value(&node_string(doc, *id)));
                                     if ui.link(doc.xpath_of(*id)).clicked() {
                                         select = Some(*id);
@@ -1203,14 +1243,14 @@ impl XmlHawkApp {
                                 }
                                 (XPathItem::Attribute(el, ai), Some(doc)) => {
                                     let a = &doc.node(*el).attributes[*ai];
-                                    ui.label(RichText::new("atributo").color(SYN_ATTR));
+                                    ui.label(RichText::new("atributo").color(c().syn_attr));
                                     ui.label(short_value(&a.value));
                                     if ui.link(format!("{}/@{}", doc.xpath_of(*el), a.name.display())).clicked() {
                                         select = Some(*el);
                                     }
                                 }
                                 (XPathItem::Value { text, type_name }, _) => {
-                                    ui.label(RichText::new(type_name).color(SYN_VALUE));
+                                    ui.label(RichText::new(type_name).color(c().syn_value));
                                     ui.label(RichText::new(short_value(text)).monospace());
                                     ui.label("");
                                 }
@@ -1239,11 +1279,11 @@ impl XmlHawkApp {
         ui.horizontal(|ui| {
             match &t.error {
                 None => {
-                    ui.label(RichText::new("✔ Bien formado").color(OK));
+                    ui.label(RichText::new("✔ Bien formado").color(c().ok));
                 }
                 Some(e) => {
                     if ui
-                        .link(RichText::new(format!("✖ Error en la línea {}, columna {}", e.pos.line, e.pos.col)).color(ERROR))
+                        .link(RichText::new(format!("✖ Error en la línea {}, columna {}", e.pos.line, e.pos.col)).color(c().error))
                         .on_hover_text(&e.message)
                         .clicked()
                     {
@@ -1254,20 +1294,20 @@ impl XmlHawkApp {
             if let Some(v) = &t.validation {
                 ui.separator();
                 if let Some(e) = &v.load_error {
-                    if ui.link(RichText::new("⚠ Esquema no cargado").color(WARN)).on_hover_text(e).clicked() {
+                    if ui.link(RichText::new("⚠ Esquema no cargado").color(c().warn)).on_hover_text(e).clicked() {
                         open_validation = true;
                     }
                 } else if v.issues.is_empty() {
                     let label = if v.kind == ValidationKind::SchemaCheck { "✔ Esquema correcto" } else { "✔ Válido" };
-                    let mut text = RichText::new(label).color(OK);
+                    let mut text = RichText::new(label).color(c().ok);
                     if v.stale {
-                        text = text.color(MUTED);
+                        text = text.color(c().muted);
                     }
                     ui.label(text).on_hover_text(format!("Según {}", v.label));
                 } else {
                     let n = v.issues.len();
                     let label = if n == 1 { "✖ 1 error de validación".to_string() } else { format!("✖ {n} errores de validación") };
-                    if ui.link(RichText::new(label).color(ERROR)).clicked() {
+                    if ui.link(RichText::new(label).color(c().error)).clicked() {
                         open_validation = true;
                     }
                 }
@@ -1278,7 +1318,7 @@ impl XmlHawkApp {
                 ui.label(format!("Línea {}, columna {}", lc.line, lc.col));
                 ui.separator();
                 if let Some(sel) = t.selected {
-                    ui.label(RichText::new(d.xpath_of(sel)).monospace().color(MUTED));
+                    ui.label(RichText::new(d.xpath_of(sel)).monospace().color(c().muted));
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1304,11 +1344,14 @@ impl XmlHawkApp {
         if self.about {
             let r = egui::Modal::new(egui::Id::unique("acerca")).show(ctx, |ui| {
                 ui.set_width(380.0);
-                ui.heading("XMLHawk");
-                ui.label(format!("Editor XML gráfico · versión {}", env!("CARGO_PKG_VERSION")));
+                wordmark(ui, 26.0);
+                ui.label(RichText::new("Structure without limits.").font(theme::semibold(15.0)));
+                ui.label(RichText::new("The open-source XML workbench.").color(c().muted));
+                ui.add_space(6.0);
+                ui.label(format!("Versión {}", env!("CARGO_PKG_VERSION")));
                 ui.add_space(6.0);
                 ui.label("Vistas de texto, cuadrícula y diagrama de esquemas XSD, con XPath 3.1.");
-                ui.label(RichText::new("Hecho en Rust con egui, roxmltree y xee.").color(MUTED));
+                ui.label(RichText::new("Hecho en Rust con egui, roxmltree y xee.").color(c().muted));
                 ui.add_space(8.0);
                 ui.button("Cerrar").clicked()
             });
@@ -1443,22 +1486,22 @@ fn human_size(n: usize) -> String {
 
 fn node_info(ui: &mut egui::Ui, tab: &DocTab) {
     let (Some(doc), Some(id)) = (tab.doc.as_ref(), tab.selected) else {
-        ui.label(RichText::new("Selecciona un nodo en la cuadrícula, en el árbol o en el texto.").color(MUTED));
+        ui.label(RichText::new("Selecciona un nodo en la cuadrícula, en el árbol o en el texto.").color(c().muted));
         return;
     };
     let n = doc.node(id);
     if let Some(ai) = tab.selected_attr.filter(|&i| i < n.attributes.len()) {
         let a = &n.attributes[ai];
-        ui.label(RichText::new(format!("= {}", a.name.display())).color(SYN_ATTR).strong().size(15.0));
+        ui.label(RichText::new(format!("= {}", a.name.display())).color(c().syn_attr).strong().size(15.0));
         egui::Grid::new("info-attr").num_columns(2).show(ui, |ui| {
-            ui.label(RichText::new("Elemento").color(MUTED));
+            ui.label(RichText::new("Elemento").color(c().muted));
             ui.label(n.name.display());
             ui.end_row();
-            ui.label(RichText::new("Valor").color(MUTED));
+            ui.label(RichText::new("Valor").color(c().muted));
             ui.label(&a.value);
             ui.end_row();
             if let Some(ns) = &a.name.ns {
-                ui.label(RichText::new("Espacio de nombres").color(MUTED));
+                ui.label(RichText::new("Espacio de nombres").color(c().muted));
                 ui.label(ns);
                 ui.end_row();
             }
@@ -1466,46 +1509,46 @@ fn node_info(ui: &mut egui::Ui, tab: &DocTab) {
         return;
     }
     let title = match n.kind {
-        NodeKind::Element => RichText::new(format!("‹› {}", n.name.display())).color(SYN_ELEMENT),
+        NodeKind::Element => RichText::new(format!("‹› {}", n.name.display())).color(c().syn_element),
         NodeKind::Text => RichText::new("Texto"),
-        NodeKind::Comment => RichText::new("Comentario").color(SYN_COMMENT),
-        NodeKind::Pi => RichText::new(format!("Instrucción {}", n.name.local)).color(SYN_PI),
+        NodeKind::Comment => RichText::new("Comentario").color(c().syn_comment),
+        NodeKind::Pi => RichText::new(format!("Instrucción {}", n.name.local)).color(c().syn_pi),
         NodeKind::Root => RichText::new("Documento"),
     };
     ui.label(title.strong().size(15.0));
     let pos = doc.lines.line_col(&tab.source, n.range.start.min(tab.source.len()));
     egui::Grid::new("info-nodo").num_columns(2).spacing([10.0, 3.0]).show(ui, |ui| {
-        ui.label(RichText::new("XPath").color(MUTED));
+        ui.label(RichText::new("XPath").color(c().muted));
         ui.horizontal(|ui| {
             let xp = doc.xpath_of(id);
             ui.label(RichText::new(&xp).monospace().small());
-            if ui.small_button("⎘").on_hover_text("Copiar").clicked() {
+            if ui.small_button(icon::COPY).on_hover_text("Copiar").clicked() {
                 ui.ctx().copy_text(xp);
             }
         });
         ui.end_row();
-        ui.label(RichText::new("Posición").color(MUTED));
+        ui.label(RichText::new("Posición").color(c().muted));
         ui.label(format!("línea {}, columna {}", pos.line, pos.col));
         ui.end_row();
         if let Some(ns) = &n.name.ns {
-            ui.label(RichText::new("Espacio de nombres").color(MUTED));
+            ui.label(RichText::new("Espacio de nombres").color(c().muted));
             ui.label(ns);
             ui.end_row();
         }
         if n.is_element() {
-            ui.label(RichText::new("Atributos").color(MUTED));
+            ui.label(RichText::new("Atributos").color(c().muted));
             ui.label(n.attributes.len().to_string());
             ui.end_row();
-            ui.label(RichText::new("Elementos hijos").color(MUTED));
+            ui.label(RichText::new("Elementos hijos").color(c().muted));
             ui.label(doc.element_children(id).count().to_string());
             ui.end_row();
             if doc.is_simple_element(id) {
-                ui.label(RichText::new("Texto").color(MUTED));
+                ui.label(RichText::new("Texto").color(c().muted));
                 ui.label(short_value(&doc.simple_text(id)));
                 ui.end_row();
             }
         } else {
-            ui.label(RichText::new("Contenido").color(MUTED));
+            ui.label(RichText::new("Contenido").color(c().muted));
             ui.label(short_value(&n.text));
             ui.end_row();
         }
@@ -1514,7 +1557,7 @@ fn node_info(ui: &mut egui::Ui, tab: &DocTab) {
         ui.add_space(4.0);
         egui::Grid::new("info-attrs").striped(true).num_columns(2).show(ui, |ui| {
             for a in &n.attributes {
-                ui.label(RichText::new(a.name.display()).color(SYN_ATTR));
+                ui.label(RichText::new(a.name.display()).color(c().syn_attr));
                 ui.label(short_value(&a.value));
                 ui.end_row();
             }
@@ -1574,4 +1617,14 @@ impl eframe::App for XmlHawkApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, eframe::APP_KEY, &self.settings);
     }
+}
+
+/// Logotipo tipográfico: «XML» en el color del texto y «Hawk» en menta.
+fn wordmark(ui: &mut egui::Ui, size: f32) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let hawk = if theme::is_dark() { MINT } else { MINT_DARK };
+        ui.label(RichText::new("XML").font(theme::semibold(size)).color(c().text));
+        ui.label(RichText::new("Hawk").font(theme::semibold(size)).color(hawk));
+    });
 }

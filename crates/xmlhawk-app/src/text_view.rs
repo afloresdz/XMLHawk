@@ -2,8 +2,8 @@
 
 use crate::highlight::{self, Overlays};
 use crate::tab::DocTab;
-use crate::theme;
-use eframe::egui::{self, text::CCursor, text_selection::CCursorRange, Color32, Galley, Sense};
+use crate::theme::{self, c};
+use eframe::egui::{self, text::CCursor, text_selection::CCursorRange, Galley, Sense};
 use xmlhawk_core::xpath::XPathItem;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -77,10 +77,10 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab, cache: &mut HighlightCache) {
 
                 // Números de línea, alineados con las filas del texto.
                 let painter = ui.painter_at(gutter.intersect(ui.clip_rect()));
-                painter.rect_filled(gutter, 0.0, Color32::from_rgb(0xee, 0xf1, 0xf5));
+                painter.rect_filled(gutter, 0.0, c().gutter_bg);
                 painter.line_segment(
                     [gutter.right_top(), gutter.right_bottom()],
-                    egui::Stroke::new(1.0, Color32::from_rgb(0xd5, 0xdb, 0xe3)),
+                    egui::Stroke::new(1.0, c().gutter_line),
                 );
                 let error_line = tab.error.as_ref().map(|e| e.pos.line);
                 let current_line = tab.doc.as_ref().map(|d| d.lines.line_col(&tab.source, tab.cursor).line);
@@ -91,11 +91,11 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab, cache: &mut HighlightCache) {
                     let y = output.galley_pos.y + row.pos.y;
                     if at_line_start && y + row_height >= clip.top() && y <= clip.bottom() {
                         let color = if Some(line) == error_line {
-                            theme::ERROR
+                            c().error
                         } else if Some(line) == current_line {
-                            theme::SYN_ELEMENT
+                            c().syn_element
                         } else {
-                            theme::MUTED
+                            c().muted
                         };
                         painter.text(
                             egui::pos2(gutter.right() - 8.0, y + row_height / 2.0),

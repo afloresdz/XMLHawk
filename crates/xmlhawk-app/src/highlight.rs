@@ -19,15 +19,15 @@ enum Tok {
 
 fn color(t: Tok) -> Color32 {
     match t {
-        Tok::Punct => SYN_PUNCT,
-        Tok::Element => SYN_ELEMENT,
-        Tok::Attr => SYN_ATTR,
-        Tok::Value => SYN_VALUE,
-        Tok::Text => SYN_TEXT,
-        Tok::Comment => SYN_COMMENT,
-        Tok::Pi => SYN_PI,
-        Tok::CData => SYN_CDATA,
-        Tok::Entity => SYN_ENTITY,
+        Tok::Punct => c().syn_punct,
+        Tok::Element => c().syn_element,
+        Tok::Attr => c().syn_attr,
+        Tok::Value => c().syn_value,
+        Tok::Text => c().syn_text,
+        Tok::Comment => c().syn_comment,
+        Tok::Pi => c().syn_pi,
+        Tok::CData => c().syn_cdata,
+        Tok::Entity => c().syn_entity,
     }
 }
 
@@ -197,18 +197,18 @@ impl Overlays {
     fn background_at(&self, pos: usize) -> (Color32, bool) {
         if let Some(e) = &self.error {
             if e.contains(&pos) {
-                return (BG_ERROR, true);
+                return (c().bg_error, true);
             }
         }
         if self.invalid.iter().any(|m| m.contains(&pos)) {
-            return (BG_INVALID, true);
+            return (c().bg_invalid, true);
         }
         if self.matches.iter().any(|m| m.contains(&pos)) {
-            return (BG_MATCH, false);
+            return (c().bg_match, false);
         }
         if let Some(s) = &self.selected {
             if s.contains(&pos) {
-                return (BG_SELECTED, false);
+                return (c().bg_selected, false);
             }
         }
         (Color32::TRANSPARENT, false)
@@ -248,7 +248,7 @@ pub fn layout_job(text: &str, font: FontId, overlays: &Overlays) -> LayoutJob {
                 ..Default::default()
             };
             if wavy {
-                fmt.underline = Stroke::new(1.5, ERROR);
+                fmt.underline = Stroke::new(1.5, c().error);
             }
             job.append(&text[start..end], 0.0, fmt);
             start = end;
