@@ -6,6 +6,12 @@ documentos como tablas anidadas y explorar esquemas XSD como diagramas.
 
 > Nombre provisional. Proyecto en fase inicial (MVP).
 
+![Cuadrícula con resultados de XPath](docs/capturas/cuadricula-xpath.png)
+
+![Diagrama de un esquema XSD](docs/capturas/diagrama-esquema.png)
+
+![Vista de texto con un error de formato](docs/capturas/texto-error.png)
+
 ## Qué hace ya
 
 **Vista de cuadrícula**
