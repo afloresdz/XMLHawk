@@ -120,6 +120,45 @@ pub struct XmlHawkApp {
     revalidate_after_download: Option<(u64, u64)>,
     /// Diálogo «Esquemas descargados» abierto.
     remote_dialog: bool,
+    /// Medición de fotogramas (con `XMLHAWK_PROFILE=1`).
+    profile: Option<Profile>,
+    /// Sugerencias del panel de ayudantes ya calculadas.
+    helper_cache: helpers::Cache,
+    /// Ruta XPath de la selección en la barra de estado: (pestaña, versión, nodo).
+    status_path: Option<((u64, u64, NodeId), String)>,
+}
+
+/// Cuenta los fotogramas y su tiempo de CPU y lo escribe cada dos segundos
+/// (para medir el rendimiento; se activa con `XMLHAWK_PROFILE=1`).
+struct Profile {
+    since: std::time::Instant,
+    frames: u32,
+    total: f32,
+    max: f32,
+}
+
+impl Profile {
+    fn from_env() -> Option<Profile> {
+        std::env::var_os("XMLHAWK_PROFILE").map(|_| Profile { since: std::time::Instant::now(), frames: 0, total: 0.0, max: 0.0 })
+    }
+
+    fn frame(&mut self, cpu: Option<f32>) {
+        let cpu = cpu.unwrap_or(0.0) * 1000.0;
+        self.frames += 1;
+        self.total += cpu;
+        self.max = self.max.max(cpu);
+        let elapsed = self.since.elapsed().as_secs_f32();
+        if elapsed >= 2.0 {
+            eprintln!(
+                "perf: {:5.1} fps  cpu media {:6.2} ms  máx {:6.2} ms  ({} fotogramas)",
+                self.frames as f32 / elapsed,
+                self.total / self.frames.max(1) as f32,
+                self.max,
+                self.frames
+            );
+            *self = Profile { since: std::time::Instant::now(), frames: 0, total: 0.0, max: 0.0 };
+        }
+    }
 }
 
 const NEW_DOC_ES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<raiz>\n  <elemento atributo=\"valor\">texto</elemento>\n</raiz>\n";
@@ -167,6 +206,9 @@ impl XmlHawkApp {
             window_title: String::new(),
             revalidate_after_download: None,
             remote_dialog: false,
+            profile: Profile::from_env(),
+            helper_cache: helpers::Cache::default(),
+            status_path: None,
         };
         for f in files {
             app.open_path(&f);
@@ -1615,6 +1657,36 @@ impl XmlHawkApp {
         }
     }
 
+    /// En documentos grandes el análisis tras escribir se aplaza (ver
+    /// `DocTab::text_changed`). Se hace ya si ha pasado el plazo, si la vista no
+    /// es la de texto o si este fotograma trae algo más que escribir (un clic, un
+    /// atajo…): así las acciones siempre ven el documento al día.
+    fn flush_deferred_reparse(&mut self, ctx: &egui::Context) {
+        let Some(t) = self.tabs.get_mut(self.active) else { return };
+        let Some(due) = t.reparse_due else { return };
+        let now = std::time::Instant::now();
+        let only_typing = ctx.input(|i| {
+            i.events.iter().all(|e| match e {
+                egui::Event::Text(_) | egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) | egui::Event::Ime(_) => true,
+                // Teclas de escritura (letras, borrar, flechas…): no las de
+                // órdenes (con Ctrl/Alt, F1…F35, Escape), que pueden necesitar
+                // el documento al día.
+                egui::Event::Key { pressed: false, .. } => true,
+                egui::Event::Key { key, modifiers, .. } => {
+                    let name = key.name();
+                    let function_key = name.len() > 1 && name.starts_with('F') && name[1..].bytes().all(|b| b.is_ascii_digit());
+                    !modifiers.command && !modifiers.ctrl && !modifiers.alt && !function_key && *key != Key::Escape
+                }
+                _ => false,
+            })
+        });
+        if t.view != View::Text || now >= due || !only_typing {
+            t.flush_reparse();
+        } else {
+            ctx.request_repaint_after(due - now);
+        }
+    }
+
     /// Avisa de las descargas de esquemas terminadas y repite la validación
     /// que las estaba esperando.
     fn remote_downloads(&mut self) {
@@ -1749,8 +1821,7 @@ impl XmlHawkApp {
     fn helpers_panel(&mut self, ui: &mut egui::Ui) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let schema = tab.assist_schema.clone();
-        let assist = schema.as_deref().map(Assist::new);
-        let action = helpers::show(ui, tab, assist.as_ref());
+        let action = helpers::show(ui, tab, schema.as_ref(), &mut self.helper_cache);
         let Some(action) = action else { return };
         let t = &mut self.tabs[self.active];
         if !t.doc_current {
@@ -1771,7 +1842,7 @@ impl XmlHawkApp {
     }
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
-        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let reveal = self.last_selection != (tab.id, tab.selected);
         let height = ui.available_height();
         let mut clicked = None;
@@ -1780,6 +1851,7 @@ impl XmlHawkApp {
         ui.allocate_ui(egui::vec2(ui.available_width(), height * 0.55), |ui| {
             clicked = outline::show(ui, tab, reveal);
         });
+        let tab = &self.tabs[self.active];
         ui.separator();
         ui.label(RichText::new(with_icon(icon::INFO, l("Información", "Info"))).font(theme::semibold(13.5)));
         egui::ScrollArea::vertical().id_salt("info").auto_shrink([false, false]).show(ui, |ui| {
@@ -2022,7 +2094,17 @@ impl XmlHawkApp {
                 ui.label(tr!("Línea {}, columna {}", "Line {}, column {}", lc.line, lc.col));
                 ui.separator();
                 if let Some(sel) = t.selected {
-                    ui.label(RichText::new(d.xpath_of(sel)).monospace().color(c().muted));
+                    // La ruta cuenta los hermanos anteriores: se calcula una vez por selección.
+                    let key = (t.id, t.version, sel);
+                    let path = match &self.status_path {
+                        Some((k, p)) if *k == key => p.clone(),
+                        _ => {
+                            let p = d.xpath_of(sel);
+                            self.status_path = Some((key, p.clone()));
+                            p
+                        }
+                    };
+                    ui.label(RichText::new(path).monospace().color(c().muted));
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2273,8 +2355,12 @@ fn node_info(ui: &mut egui::Ui, tab: &DocTab) {
 }
 
 impl eframe::App for XmlHawkApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some(p) = self.profile.as_mut() {
+            p.frame(frame.info().cpu_usage);
+        }
+        self.flush_deferred_reparse(&ctx);
         self.shortcuts(&ctx);
         self.remote_downloads();
         self.ensure_assist_schema();

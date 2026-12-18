@@ -180,6 +180,8 @@ impl LineIndex {
 pub struct Document {
     pub nodes: Vec<Node>,
     pub lines: LineIndex,
+    /// Número de elementos (se cuenta al analizar).
+    elements: usize,
 }
 
 pub const ROOT: NodeId = 0;
@@ -208,12 +210,13 @@ impl Document {
             }
         };
 
-        let mut doc = Document { nodes: Vec::new(), lines };
+        let mut doc = Document { nodes: Vec::new(), lines, elements: 0 };
         let root = rdoc.root();
         doc.nodes.push(Node::new(NodeKind::Root, None, 0..source.len(), 0));
         for child in root.children() {
             doc.build(source, child, ROOT, 1);
         }
+        doc.elements = doc.nodes.iter().filter(|n| n.is_element()).count();
         Ok(doc)
     }
 
@@ -417,7 +420,7 @@ impl Document {
 
     /// Cuenta de elementos del documento.
     pub fn element_count(&self) -> usize {
-        self.nodes.iter().filter(|n| n.is_element()).count()
+        self.elements
     }
 }
 

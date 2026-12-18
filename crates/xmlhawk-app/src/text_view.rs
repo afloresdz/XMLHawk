@@ -10,16 +10,26 @@ use xmlhawk_core::xpath::XPathItem;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Resaltado ya calculado, para no volver a analizar el texto en cada fotograma.
-///
-/// Se guarda la descripción del texto (con sus colores), no el texto ya
-/// maquetado: egui puede regenerar su atlas de glifos y un texto maquetado
-/// de un fotograma anterior apuntaría a glifos que ya no existen. egui tiene
-/// su propia caché de maquetación, que sí se invalida en ese caso.
+/// Texto ya coloreado y maquetado, para no volver a hacerlo en cada fotograma.
 #[derive(Default)]
 pub struct HighlightCache {
-    key: u64,
-    job: Option<egui::text::LayoutJob>,
+    /// Marcas (errores, XPath, selección) y estilo con que se maquetó.
+    overlays_key: u64,
+    style_key: (u32, bool),
+    /// Texto ya maquetado: se devuelve tal cual mientras nada cambie.
+    galley: Option<Arc<Galley>>,
+    /// Ocupación del atlas de glifos al maquetar: si baja, egui lo ha vaciado y
+    /// el texto maquetado apunta a glifos que ya no están.
+    atlas_fill: f32,
+    /// Líneas del texto maquetado (para el margen de números).
+    line_count: usize,
+    /// Líneas ya maquetadas: al cambiar el texto solo se maquetan las que
+    /// cambian (ver `text_layout`).
+    incremental: crate::text_layout::IncrementalLayout,
+    /// Última conversión del cursor de carácter a byte: (versión, longitud del
+    /// texto, carácter) → byte. Contar los caracteres desde el principio en cada
+    /// fotograma es lento con archivos grandes.
+    cursor_map: Option<((u64, usize, usize), usize)>,
     /// Lista de autocompletado abierta.
     completion: Option<Completion>,
     /// Abrir el autocompletado en el próximo fotograma (tras insertar un atributo).
@@ -139,7 +149,11 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab, cache: &mut HighlightCache, ass
     let char_width = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
 
     let overlays = overlays_for(tab);
-    let line_count = tab.source.bytes().filter(|&b| b == b'\n').count() + 1;
+    let line_count = if cache.galley.as_ref().is_some_and(|g| g.text().len() == tab.source.len()) {
+        cache.line_count
+    } else {
+        tab.source.bytes().filter(|&b| b == b'\n').count() + 1
+    };
     let digits = line_count.to_string().len().max(3);
     let gutter_width = digits as f32 * char_width + 18.0;
     let editor_id = egui::Id::unique(("texto", tab.id));
@@ -188,22 +202,35 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab, cache: &mut HighlightCache, ass
     let mut popup_anchor: Option<egui::Pos2> = None;
     let completion_open = cache.completion.is_some();
 
-    let cache_job = &mut cache.job;
-    let cache_key = &mut cache.key;
+    let mut cursor_map = cache.cursor_map;
+    let overlays_key = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        overlays.hash(&mut h);
+        h.finish()
+    };
+    // Los colores dependen del tema: al cambiarlo hay que volver a maquetar.
+    let style_key = (ui.ctx().pixels_per_point().to_bits(), theme::is_dark());
     let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap: f32| -> Arc<Galley> {
         let text = buf.as_str();
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        text.hash(&mut h);
-        overlays.hash(&mut h);
-        ui.ctx().pixels_per_point().to_bits().hash(&mut h);
-        // Los colores dependen del tema: al cambiarlo hay que volver a maquetar.
-        theme::is_dark().hash(&mut h);
-        let key = h.finish();
-        if *cache_key != key || cache_job.is_none() {
-            *cache_job = Some(highlight::layout_job(text, font.clone(), &overlays));
-            *cache_key = key;
+        let fill = ui.fonts(|f| f.font_atlas_fill_ratio());
+        let same_text = cache.galley.as_ref().is_some_and(|g| g.text() == text);
+        let same_marks = cache.overlays_key == overlays_key && cache.style_key == style_key;
+        if let Some(g) = cache.galley.as_ref().filter(|_| same_text && same_marks && fill >= cache.atlas_fill) {
+            cache.atlas_fill = fill;
+            return g.clone();
         }
-        ui.painter().layout_job(cache_job.clone().unwrap_or_default())
+        if fill < cache.atlas_fill {
+            cache.incremental.clear(); // El atlas se vació: las líneas guardadas no valen.
+        }
+        if !same_text {
+            cache.line_count = text.bytes().filter(|&b| b == b'\n').count() + 1;
+        }
+        cache.overlays_key = overlays_key;
+        cache.style_key = style_key;
+        let g = cache.incremental.layout(ui, text, highlight::highlight(text, font.clone(), &overlays));
+        cache.atlas_fill = ui.fonts(|f| f.font_atlas_fill_ratio());
+        cache.galley = Some(g.clone());
+        g
     };
 
     let jump = tab.pending_jump.take();
@@ -292,7 +319,15 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab, cache: &mut HighlightCache, ass
                         popup_anchor = Some(r.translate(output.galley_pos.to_vec2()).left_bottom());
                     }
                     let idx = cr.primary.index.0;
-                    let byte = tab.source.char_indices().nth(idx).map(|(i, _)| i).unwrap_or(tab.source.len());
+                    let key = (tab.version, tab.source.len(), idx);
+                    let byte = match cursor_map {
+                        Some((k, b)) if k == key && !output.response.changed() => b,
+                        _ => {
+                            let b = tab.source.char_indices().nth(idx).map(|(i, _)| i).unwrap_or(tab.source.len());
+                            cursor_map = Some((key, b));
+                            b
+                        }
+                    };
                     if new_cursor.is_none() && (output.response.clicked() || output.response.changed() || byte != tab.cursor) {
                         new_cursor = Some(byte);
                     }
@@ -300,6 +335,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab, cache: &mut HighlightCache, ass
             });
         });
 
+    cache.cursor_map = cursor_map;
     if changed || tab.source.len() != source_before_len {
         tab.text_changed();
     }

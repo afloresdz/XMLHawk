@@ -83,6 +83,9 @@ pub fn encode(text: &str, enc: Encoding) -> Vec<u8> {
     }
 }
 
+/// Columnas de una tabla y la clave de documento con que se calcularon.
+pub type CachedColumns = (u64, std::rc::Rc<Vec<TableCol>>);
+
 /// Estado de la vista de cuadrícula.
 #[derive(Default)]
 pub struct GridState {
@@ -93,6 +96,61 @@ pub struct GridState {
     /// Grupos repetidos que se muestran como lista en vez de tabla.
     pub as_list: HashSet<String>,
     pub editing: Option<CellEdit>,
+    /// Alturas medidas de las filas de cada tabla o lista, para saltarse las
+    /// que no se ven (ver `grid_view`).
+    pub rows: std::cell::RefCell<HashMap<String, RowHeights>>,
+    /// Columnas de cada tabla, con la clave de documento con que se calcularon.
+    pub columns: std::cell::RefCell<HashMap<String, CachedColumns>>,
+}
+
+/// Columna de una tabla de elementos repetidos.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum TableCol {
+    Attr(xmlhawk_core::doc::QName),
+    Text,
+    Child(xmlhawk_core::doc::QName),
+}
+
+/// Alturas (con su separación) de las filas ya dibujadas de una tabla o lista.
+#[derive(Default)]
+pub struct RowHeights {
+    /// Con qué documento, tema, zoom e idioma se midieron.
+    pub layout_key: u64,
+    /// Altura de cada fila (0: aún sin medir).
+    heights: Vec<f32>,
+    sum: f32,
+    count: u32,
+}
+
+impl RowHeights {
+    pub fn clear(&mut self) {
+        self.heights.clear();
+        self.sum = 0.0;
+        self.count = 0;
+    }
+
+    pub fn get(&self, row: usize) -> Option<f32> {
+        self.heights.get(row).copied().filter(|&h| h > 0.0)
+    }
+
+    pub fn set(&mut self, row: usize, h: f32) {
+        if self.heights.len() <= row {
+            self.heights.resize(row + 1, 0.0);
+        }
+        let old = self.heights[row];
+        if old > 0.0 {
+            self.sum -= old;
+        } else {
+            self.count += 1;
+        }
+        self.sum += h;
+        self.heights[row] = h;
+    }
+
+    /// Altura media de las filas medidas (para las que aún no lo están).
+    pub fn average(&self) -> Option<f32> {
+        (self.count > 0).then(|| self.sum / self.count as f32)
+    }
 }
 
 impl GridState {
@@ -278,6 +336,8 @@ pub type IssuesByAttr = HashMap<(NodeId, usize), Vec<String>>;
 
 /// Tamaño máximo para revalidar automáticamente en cada cambio.
 const AUTO_VALIDATE_LIMIT: usize = 3_000_000;
+/// A partir de este tamaño, el análisis tras escribir se hace al dejar de teclear.
+pub const DEFERRED_REPARSE_BYTES: usize = 512 * 1024;
 
 /// Resultado de XPath guardado con el documento.
 pub struct XPathState {
@@ -307,9 +367,14 @@ pub struct DocTab {
     redo: Vec<String>,
     shadow: String,
     last_text_edit: Option<Instant>,
+    /// En documentos grandes, el análisis tras escribir se aplaza hasta esta
+    /// hora (o hasta que algo necesite el documento al día).
+    pub reparse_due: Option<Instant>,
     pub selected: Option<NodeId>,
     pub selected_attr: Option<usize>,
     pub grid: GridState,
+    /// Árbol del panel de estructura (líneas abiertas).
+    pub outline: crate::outline::State,
     pub schema: Option<SchemaState>,
     /// Esquemas que incluye o importa este XSD (para el diagrama).
     pub included: Option<IncludedSchemas>,
@@ -345,9 +410,11 @@ impl DocTab {
             undo: Vec::new(),
             redo: Vec::new(),
             last_text_edit: None,
+            reparse_due: None,
             selected: None,
             selected_attr: None,
             grid: GridState::default(),
+            outline: Default::default(),
             schema: None,
             included: None,
             xpath: XPathState { expr: String::new(), result: None, default_ns: None, elapsed_ms: 0.0 },
@@ -388,6 +455,7 @@ impl DocTab {
 
     /// Vuelve a analizar el texto y actualiza el modelo, el esquema y las claves.
     pub fn reparse(&mut self) {
+        self.reparse_due = None;
         self.version += 1;
         let selected_key = self.selected.and_then(|s| self.keys.get(s).cloned());
         match Document::parse(&self.source) {
@@ -558,7 +626,24 @@ impl DocTab {
         self.last_text_edit = Some(now);
         self.shadow = self.source.clone();
         self.dirty = true;
-        self.reparse();
+        if self.source.len() > DEFERRED_REPARSE_BYTES {
+            // Analizar, validar y rehacer las vistas lleva más que una pulsación:
+            // se hace al dejar de escribir. Mientras, las vistas gráficas no editan.
+            self.reparse_due = Some(now + std::time::Duration::from_millis(400));
+            self.doc_current = false;
+        } else {
+            self.reparse();
+        }
+    }
+
+    /// Hace ya el análisis aplazado, si lo hay. Devuelve si había uno.
+    pub fn flush_reparse(&mut self) -> bool {
+        if self.reparse_due.take().is_some() {
+            self.reparse();
+            true
+        } else {
+            false
+        }
     }
 
     pub fn can_undo(&self) -> bool {

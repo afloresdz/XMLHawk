@@ -9,15 +9,20 @@
 
 use xmlhawk_core::i18n::l;
 use xmlhawk_core::tr;
-use crate::tab::{CellEdit, DocTab, EditTarget, GridState};
+use crate::tab::{CellEdit, DocTab, EditTarget, GridState, RowHeights};
 use crate::theme::{with_icon, *};
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
-use xmlhawk_core::doc::{Document, NodeId, NodeKind, QName};
+use xmlhawk_core::doc::{Document, NodeId, NodeKind};
 use xmlhawk_core::edit::{self, Patch};
 use xmlhawk_core::xpath::XPathItem;
 use std::collections::{HashMap, HashSet};
 
-const MAX_TABLE_ROWS: usize = 400;
+/// Filas máximas de una tabla (las que no se ven no se dibujan).
+const MAX_TABLE_ROWS: usize = 200_000;
+/// Separación entre celdas de las cuadrículas (horizontal, vertical).
+const SPACING: egui::Vec2 = egui::vec2(10.0, 3.0);
+/// Altura supuesta de una fila aún no dibujada.
+const DEFAULT_ROW: f32 = 23.0;
 
 pub enum GridAction {
     Patch(Vec<Patch>),
@@ -46,6 +51,79 @@ struct Cx<'a> {
     invalid_attrs: HashMap<(NodeId, usize), Vec<String>>,
     editable: bool,
     actions: Vec<GridAction>,
+    /// Nodos cuyas filas se dibujan siempre aunque no se vean: la selección y
+    /// la celda en edición, con sus antepasados.
+    pinned: HashSet<NodeId>,
+    /// Identifica documento, tema, zoom e idioma: si cambia, se vuelven a medir las filas.
+    layout_key: u64,
+}
+
+/// Filas que se saltan si no se ven: en vez de dibujarlas se ocupa su sitio con
+/// huecos del mismo tamaño, sin crear widgets. Las alturas se miden al dibujar
+/// cada fila; las que aún no se han dibujado usan la media de las medidas.
+///
+/// Mientras se dibuja la tabla, sus alturas salen del estado compartido y
+/// vuelven al terminar (`Drop`): así una tabla anidada en una fila no choca
+/// con la de fuera.
+struct RowSkipper<'a> {
+    st: &'a GridState,
+    key: String,
+    rows: RowHeights,
+    /// Anchura de cada columna (la que da la cuadrícula a la cabecera).
+    col_widths: Vec<f32>,
+    average: f32,
+    /// Ya se ocupó una fila con todas las columnas en este fotograma (basta una
+    /// para que la cuadrícula conserve las anchuras; el resto ocupa una celda).
+    widths_kept: std::cell::Cell<bool>,
+}
+
+impl Drop for RowSkipper<'_> {
+    fn drop(&mut self) {
+        let rows = std::mem::take(&mut self.rows);
+        self.st.rows.borrow_mut().insert(std::mem::take(&mut self.key), rows);
+    }
+}
+
+impl<'a> RowSkipper<'a> {
+    fn new(st: &'a GridState, layout_key: u64, key: String, col_widths: Vec<f32>) -> Self {
+        let mut rows = st.rows.borrow_mut().remove(&key).unwrap_or_default();
+        if rows.layout_key != layout_key {
+            rows.layout_key = layout_key;
+            rows.clear();
+        }
+        let average = rows.average().unwrap_or(DEFAULT_ROW);
+        RowSkipper { st, key, rows, col_widths, average, widths_kept: std::cell::Cell::new(false) }
+    }
+
+    /// Si la fila `row` no se ve (y no está fijada), ocupa su sitio y devuelve `true`.
+    fn skip(&self, ui: &mut egui::Ui, row: usize, pinned: bool) -> bool {
+        if pinned {
+            return false;
+        }
+        let h = self.rows.get(row).unwrap_or(self.average);
+        let top = ui.cursor().min;
+        if ui.is_rect_visible(egui::Rect::from_min_size(top, egui::vec2(1.0, h))) {
+            return false;
+        }
+        let height = (h - SPACING.y).max(0.0);
+        if self.widths_kept.replace(true) {
+            ui.allocate_space(egui::vec2(0.0, height));
+        } else {
+            for &w in &self.col_widths {
+                ui.allocate_space(egui::vec2(w.max(0.0), height));
+            }
+        }
+        ui.end_row();
+        true
+    }
+
+    /// Anota la altura de una fila recién dibujada (desde `top`, antes de dibujarla).
+    fn measured(&mut self, ui: &egui::Ui, row: usize, top: f32) {
+        let h = ui.cursor().min.y - top;
+        if h > 0.0 {
+            self.rows.set(row, h);
+        }
+    }
 }
 
 pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Vec<GridAction> {
@@ -83,6 +161,24 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Vec<GridAction> {
         });
     }
     let (invalid, invalid_attrs) = tab.validation.as_ref().map(|v| v.by_node()).unwrap_or_default();
+    // La selección y la celda en edición (y sus antepasados) se dibujan siempre.
+    let mut pinned = HashSet::new();
+    let edit_node = tab.grid.editing.as_ref().map(|e| match e.target {
+        EditTarget::AttrValue(n, _) | EditTarget::AttrName(n, _) | EditTarget::ElementText(n) | EditTarget::NodeText(n) | EditTarget::ElementName(n) => n,
+    });
+    for start in [tab.selected, edit_node].into_iter().flatten() {
+        let mut cur = Some(start);
+        while let Some(n) = cur.filter(|&n| n < doc.nodes.len()) {
+            pinned.insert(n);
+            cur = doc.node(n).parent;
+        }
+    }
+    let layout_key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (tab.version, is_dark(), ui.ctx().pixels_per_point().to_bits(), xmlhawk_core::i18n::lang() as u8).hash(&mut h);
+        h.finish()
+    };
     let mut cx = Cx {
         invalid,
         invalid_attrs,
@@ -97,6 +193,8 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Vec<GridAction> {
         attr_matches,
         editable: tab.doc_current,
         actions: Vec::new(),
+        pinned,
+        layout_key,
     };
     egui::ScrollArea::both()
         .id_salt(("scroll-cuadricula", tab.id))
@@ -675,12 +773,7 @@ fn other_row(ui: &mut egui::Ui, cx: &mut Cx, id: NodeId) {
     ui.end_row();
 }
 
-#[derive(Clone, PartialEq)]
-enum Col {
-    Attr(QName),
-    Text,
-    Child(QName),
-}
+use crate::tab::TableCol as Col;
 
 /// Fila para un grupo de elementos hermanos repetidos.
 fn group_row(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize) {
@@ -715,8 +808,16 @@ fn group_row(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize) {
         ui.label(RichText::new(tr!("{} elementos", "{} elements", items.len())).color(c().muted).italics());
     } else if as_list {
         block(ui, &gkey, |ui| {
-            for &it in items {
+            // Lista: dos columnas (nombre y contenido); las filas que no se ven se saltan.
+            let widths = vec![0.0, 0.0];
+            let mut skipper = RowSkipper::new(cx.st, cx.layout_key, format!("{gkey}#lista"), widths);
+            for (row, &it) in items.iter().enumerate() {
+                if skipper.skip(ui, row, cx.pinned.contains(&it)) {
+                    continue;
+                }
+                let top = ui.cursor().min.y;
                 element_row(ui, cx, it, depth);
+                skipper.measured(ui, row, top);
             }
         });
     } else {
@@ -725,15 +826,16 @@ fn group_row(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize) {
     ui.end_row();
 }
 
-fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &str) {
-    let doc = cx.doc;
+/// Columnas de una tabla: atributos, texto e hijos de todas sus filas, en orden de aparición.
+fn table_columns(doc: &Document, items: &[NodeId]) -> Vec<Col> {
     let mut cols: Vec<Col> = Vec::new();
     let mut child_cols: Vec<Col> = Vec::new();
+    let mut seen: HashSet<Col> = HashSet::new();
     let mut text_col = false;
     for &it in items {
         for a in &doc.node(it).attributes {
             let c = Col::Attr(a.name.clone());
-            if !cols.contains(&c) {
+            if seen.insert(c.clone()) {
                 cols.push(c);
             }
         }
@@ -742,7 +844,7 @@ fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &
         }
         for c in doc.element_children(it) {
             let col = Col::Child(doc.node(c).name.clone());
-            if !child_cols.contains(&col) {
+            if seen.insert(col.clone()) {
                 child_cols.push(col);
             }
         }
@@ -751,6 +853,21 @@ fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &
         cols.push(Col::Text);
     }
     cols.extend(child_cols);
+    cols
+}
+
+fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &str) {
+    // Columnas: se calculan una vez por versión del documento (recorren todas las filas).
+    let cached = cx.st.columns.borrow().get(gkey).filter(|(k, _)| *k == cx.layout_key).map(|(_, c)| c.clone());
+    let cols = match cached {
+        Some(c) => c,
+        None => {
+            let c = std::rc::Rc::new(table_columns(cx.doc, items));
+            cx.st.columns.borrow_mut().insert(gkey.to_string(), (cx.layout_key, c.clone()));
+            c
+        }
+    };
+    let cols: Vec<Col> = cols.as_ref().clone();
 
     egui::Frame::new()
         .stroke(Stroke::new(1.0, c().grid_border))
@@ -764,22 +881,32 @@ fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &
                 .spacing(egui::vec2(10.0, 3.0))
                 .min_row_height(20.0)
                 .show(ui, |ui| {
-                    // Cabecera
+                    // Cabecera (de paso, mide la anchura de cada columna).
+                    let mut widths = Vec::with_capacity(cols.len() + 1);
+                    let x = ui.cursor().min.x;
                     ui.label("");
+                    widths.push(ui.cursor().min.x - x - SPACING.x);
                     for col in &cols {
                         let text = match col {
                             Col::Attr(q) => RichText::new(format!("= {}", q.display())).color(c().syn_attr),
                             Col::Text => RichText::new("Abc").color(c().syn_text),
                             Col::Child(q) => RichText::new(format!("‹› {}", q.display())).color(c().syn_element),
                         };
+                        let x = ui.cursor().min.x;
                         egui::Frame::new()
                             .fill(c().grid_table_header)
                             .inner_margin(egui::Margin::symmetric(4, 1))
                             .corner_radius(2)
                             .show(ui, |ui| ui.label(text.strong()));
+                        widths.push(ui.cursor().min.x - x - SPACING.x);
                     }
                     ui.end_row();
+                    let mut skipper = RowSkipper::new(cx.st, cx.layout_key, format!("{gkey}#tabla"), widths);
                     for (row, &it) in items.iter().enumerate().take(MAX_TABLE_ROWS) {
+                        if skipper.skip(ui, row, cx.pinned.contains(&it)) {
+                            continue;
+                        }
+                        let top = ui.cursor().min.y;
                         let fill = fill_for(cx, it, None);
                         let resp = egui::Frame::new()
                             .fill(if fill == Color32::TRANSPARENT { c().grid_table_header } else { fill })
@@ -801,6 +928,7 @@ fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &
                             table_cell(ui, cx, it, col, depth);
                         }
                         ui.end_row();
+                        skipper.measured(ui, row, top);
                     }
                     if items.len() > MAX_TABLE_ROWS {
                         ui.label("");

@@ -1,10 +1,11 @@
 //! Resaltado de sintaxis XML para la vista de texto.
 
 use crate::theme::*;
-use eframe::egui::{text::LayoutJob, Color32, FontId, Stroke, TextFormat};
+use eframe::egui::{Color32, FontId, Stroke, TextFormat};
 use std::ops::Range;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
 enum Tok {
     Punct,
     Element,
@@ -16,6 +17,12 @@ enum Tok {
     CData,
     Entity,
 }
+
+const TOKS: [Tok; 9] = [Tok::Punct, Tok::Element, Tok::Attr, Tok::Value, Tok::Text, Tok::Comment, Tok::Pi, Tok::CData, Tok::Entity];
+
+/// Marcas de fondo posibles: ninguna, error de formato, error de validación,
+/// resultado de XPath y selección.
+const MARKS: u8 = 5;
 
 fn color(t: Tok) -> Color32 {
     match t {
@@ -194,72 +201,136 @@ pub struct Overlays {
 }
 
 impl Overlays {
-    fn background_at(&self, pos: usize) -> (Color32, bool) {
-        if let Some(e) = &self.error {
-            if e.contains(&pos) {
-                return (c().bg_error, true);
+    /// Tramos con la misma marca de fondo, en orden: (inicio, marca), con la
+    /// marca como en [`MARKS`]. El primero empieza en 0. Se calculan con un
+    /// barrido de los límites de las marcas, sin comparar cada trozo de texto
+    /// con todas ellas (con miles de resultados de XPath, eso era cuadrático).
+    fn segments(&self) -> Vec<(usize, u8)> {
+        let mut ev: Vec<(usize, usize, i32)> = Vec::new();
+        let mut push = |r: &Range<usize>, cat: usize| {
+            if r.start < r.end {
+                ev.push((r.start, cat, 1));
+                ev.push((r.end, cat, -1));
+            }
+        };
+        self.error.iter().for_each(|r| push(r, 0));
+        self.invalid.iter().for_each(|r| push(r, 1));
+        self.matches.iter().for_each(|r| push(r, 2));
+        self.selected.iter().for_each(|r| push(r, 3));
+        ev.sort_unstable_by_key(|e| e.0);
+        // Prioridad: error de formato, error de validación, resultado de XPath, selección.
+        let mark = |a: &[i32; 4]| a.iter().position(|&n| n > 0).map_or(0, |k| k as u8 + 1);
+        let mut active = [0i32; 4];
+        let mut out = vec![(0usize, 0u8)];
+        let mut i = 0;
+        while i < ev.len() {
+            let p = ev[i].0;
+            while i < ev.len() && ev[i].0 == p {
+                active[ev[i].1] += ev[i].2;
+                i += 1;
+            }
+            let m = mark(&active);
+            match out.last_mut() {
+                Some(last) if last.0 == p => *last = (p, m),
+                _ => out.push((p, m)),
             }
         }
-        if self.invalid.iter().any(|m| m.contains(&pos)) {
-            return (c().bg_invalid, true);
-        }
-        if self.matches.iter().any(|m| m.contains(&pos)) {
-            return (c().bg_match, false);
-        }
-        if let Some(s) = &self.selected {
-            if s.contains(&pos) {
-                return (c().bg_selected, false);
-            }
-        }
-        (Color32::TRANSPARENT, false)
-    }
-
-    /// Puntos donde puede cambiar el fondo.
-    fn boundaries(&self) -> Vec<usize> {
-        let mut v = Vec::new();
-        for r in self.error.iter().chain(self.invalid.iter()).chain(self.matches.iter()).chain(self.selected.iter()) {
-            v.push(r.start);
-            v.push(r.end);
-        }
-        v.sort_unstable();
-        v.dedup();
-        v
+        out
     }
 }
 
-pub fn layout_job(text: &str, font: FontId, overlays: &Overlays) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    let cuts = overlays.boundaries();
-    for (range, tok) in tokenize(text) {
+/// Tramo coloreado: bytes `start..end` del texto con el estilo `style` (índice
+/// en [`Highlighted::styles`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Span {
+    pub start: u32,
+    pub end: u32,
+    pub style: u8,
+}
+
+/// Texto coloreado, en forma compacta: un `TextFormat` de egui ocupa unos 100
+/// bytes y un archivo de varios megas tiene cientos de miles de tramos; así
+/// ocupan 12 bytes cada uno y los formatos se comparten.
+#[derive(Default)]
+pub struct Highlighted {
+    pub spans: Vec<Span>,
+    pub styles: Vec<TextFormat>,
+}
+
+/// Colorea `text`: sintaxis XML y marcas de fondo.
+pub fn highlight(text: &str, font: FontId, overlays: &Overlays) -> Highlighted {
+    debug_assert!(text.len() <= u32::MAX as usize);
+    let styles: Vec<TextFormat> = TOKS
+        .iter()
+        .flat_map(|&tok| {
+            let font = font.clone();
+            (0..MARKS).map(move |mark| {
+                let (background, wavy) = match mark {
+                    1 => (c().bg_error, true),
+                    2 => (c().bg_invalid, true),
+                    3 => (c().bg_match, false),
+                    4 => (c().bg_selected, false),
+                    _ => (Color32::TRANSPARENT, false),
+                };
+                TextFormat {
+                    font_id: font.clone(),
+                    color: color(tok),
+                    background,
+                    italics: tok == Tok::Comment,
+                    underline: if wavy { Stroke::new(1.5, c().error) } else { Stroke::NONE },
+                    ..Default::default()
+                }
+            })
+        })
+        .collect();
+    let segs = overlays.segments();
+    let tokens = tokenize(text);
+    let mut spans: Vec<Span> = Vec::with_capacity(tokens.len() + segs.len());
+    let mut si = 0;
+    for (range, tok) in tokens {
         // Partir el fragmento donde cambian las marcas de fondo.
         let mut start = range.start;
-        let inner: Vec<usize> = cuts
-            .iter()
-            .copied()
-            .filter(|&c| c > range.start && c < range.end && text.is_char_boundary(c))
-            .collect();
-        for end in inner.into_iter().chain(std::iter::once(range.end)) {
-            let (bg, wavy) = overlays.background_at(start);
-            let mut fmt = TextFormat {
-                font_id: font.clone(),
-                color: color(tok),
-                background: bg,
-                italics: tok == Tok::Comment,
-                ..Default::default()
-            };
-            if wavy {
-                fmt.underline = Stroke::new(1.5, c().error);
+        while start < range.end {
+            while si + 1 < segs.len() && segs[si + 1].0 <= start {
+                si += 1;
             }
-            job.append(&text[start..end], 0.0, fmt);
+            let mut end = range.end;
+            let mut k = si + 1;
+            while k < segs.len() && segs[k].0 < range.end {
+                if segs[k].0 > start && text.is_char_boundary(segs[k].0) {
+                    end = segs[k].0;
+                    break;
+                }
+                k += 1;
+            }
+            let style = tok as u8 * MARKS + segs[si].1;
+            match spans.last_mut() {
+                Some(last) if last.style == style && last.end as usize == start => last.end = end as u32,
+                _ => spans.push(Span { start: start as u32, end: end as u32, style }),
+            }
             start = end;
         }
     }
-    job
+    Highlighted { spans, styles }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn highlight_covers_text_and_splits_marks() {
+        let src = "<a x=\"1\">texto</a>";
+        let overlays = Overlays { matches: std::iter::once(9..14).collect(), ..Default::default() };
+        let h = highlight(src, FontId::monospace(13.0), &overlays);
+        assert_eq!(h.spans.first().unwrap().start, 0);
+        assert_eq!(h.spans.last().unwrap().end as usize, src.len());
+        assert!(h.spans.windows(2).all(|w| w[0].end == w[1].start));
+        // "texto" lleva la marca de resultado de XPath (3).
+        let t = h.spans.iter().find(|s| s.start == 9).unwrap();
+        assert_eq!((t.end, t.style), (14, Tok::Text as u8 * MARKS + 3));
+        assert_eq!(h.styles.len(), TOKS.len() * MARKS as usize);
+    }
 
     #[test]
     fn tokenizes_whole_text() {

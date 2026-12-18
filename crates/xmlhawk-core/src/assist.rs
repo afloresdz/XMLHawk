@@ -66,6 +66,22 @@ pub struct Assist<'a> {
     subst: SubstMap<'a>,
 }
 
+/// Trabajo máximo (nombres analizados) al buscar dónde cabe un elemento: con
+/// miles de hermanos, probar todas las posiciones costaría segundos.
+const SEARCH_WORK: usize = 4_000_000;
+
+/// Orden en que se prueban las posiciones de inserción: primero las fronteras
+/// entre tramos de nombres distintos (el principio, el final y donde cambia el
+/// nombre), de la última a la primera, que es donde suele caber un elemento;
+/// después el interior de los tramos, también de atrás adelante.
+fn search_order(siblings: &[(Option<&str>, &str)]) -> Vec<usize> {
+let n = siblings.len();
+let boundary = |p: usize| p == 0 || p == n || siblings[p - 1] != siblings[p];
+let mut order: Vec<usize> = (0..=n).rev().filter(|&p| boundary(p)).collect();
+order.extend((0..=n).rev().filter(|&p| !boundary(p)));
+order
+}
+
 impl<'a> Assist<'a> {
     pub fn new(schema: &'a Schema) -> Self {
         Assist { schema, subst: substitution_map(schema) }
@@ -176,6 +192,48 @@ impl<'a> Assist<'a> {
         Sim::new(names, self.schema, &self.subst).accepts(p)
     }
 
+    /// Máximo de veces que el modelo admite un elemento (`None`: sin límite).
+    fn max_count(&self, p: &Particle, ns: Option<&str>, name: &str, depth: usize) -> Option<u64> {
+        if depth > 40 {
+            return None;
+        }
+        let times = |occ: crate::xsd::Occurs, inner: Option<u64>| -> Option<u64> {
+            match (occ.max, inner) {
+                (_, Some(0)) => Some(0),
+                (Max::Unbounded, _) | (_, None) => None,
+                (Max::Bounded(m), Some(i)) => Some(u64::from(m).saturating_mul(i)),
+            }
+        };
+        match p {
+            Particle::Element(e) => {
+                let d = self.schema.resolve_element(e);
+                let matches = (d.name == name && d.ns.as_deref() == ns)
+                    || self.subst.get(&(d.ns.clone(), d.name.clone())).is_some_and(|ms| ms.iter().any(|m| m.name == name && m.ns.as_deref() == ns));
+                times(e.occurs, Some(u64::from(matches)))
+            }
+            Particle::Any { occurs, wildcard, .. } => times(*occurs, Some(u64::from(wildcard.allows(ns)))),
+            Particle::GroupRef { reference, occurs, .. } => {
+                let inner = match self.schema.group_by_ref(reference).and_then(|g| g.content.as_ref()) {
+                    Some(c) => self.max_count(c, ns, name, depth + 1),
+                    None => Some(0),
+                };
+                times(*occurs, inner)
+            }
+            Particle::Compositor { kind, items, occurs, .. } => {
+                let mut acc: Option<u64> = Some(0);
+                for it in items {
+                    let c = self.max_count(it, ns, name, depth + 1);
+                    acc = match (acc, c, kind) {
+                        (None, _, _) | (_, None, _) => None,
+                        (Some(a), Some(b), CompositorKind::Choice) => Some(a.max(b)),
+                        (Some(a), Some(b), _) => Some(a.saturating_add(b)),
+                    };
+                }
+                times(*occurs, acc)
+            }
+        }
+    }
+
     /// ¿Se puede consumir la secuencia hasta el final (aunque falte algo después)?
     fn prefix_ok(&self, p: &Particle, names: &[(Option<&str>, &str)]) -> bool {
         if names.is_empty() {
@@ -200,6 +258,13 @@ impl<'a> Assist<'a> {
         let mut out = Vec::new();
         for c in cands {
             let me = (c.ns.as_deref(), c.name.as_str());
+            // Si ya está tantas veces como admite el modelo, no cabe en ningún
+            // sitio: no hace falta probar cada posición (con miles de hermanos,
+            // eso es lo caro).
+            let have = siblings.iter().filter(|(ns, l)| *l == c.name && *ns == c.ns.as_deref()).count() as u64;
+            if self.max_count(&model, c.ns.as_deref(), &c.name, 0).is_some_and(|m| have >= m) {
+                continue;
+            }
             let with_at = |p: usize| -> Vec<(Option<&str>, &str)> {
                 let mut seq: Vec<(Option<&str>, &str)> = siblings[..p].to_vec();
                 seq.push(me);
@@ -207,15 +272,23 @@ impl<'a> Assist<'a> {
                 seq
             };
             // 1) Una posición en la que todo el contenido quede válido.
-            let mut position = (0..=siblings.len()).rev().find(|&p| self.accepts(&model, &with_at(p)));
+            let order = search_order(siblings);
+            let mut work = 0usize;
+            let mut position = order.iter().copied().find(|&p| {
+                work += siblings.len() + 1;
+                work <= SEARCH_WORK && self.accepts(&model, &with_at(p))
+            });
             // 2) Si el contenido está incompleto o mal, la última posición en la
             //    que lo anterior más el elemento siguen siendo válidos.
             if position.is_none() && !complete {
-                position = (0..=siblings.len()).rev().find(|&p| self.prefix_ok(&model, &with_at(p)[..p + 1]));
+                let mut work = 0usize;
+                position = order.iter().copied().find(|&p| {
+                    work += p + 1;
+                    work <= SEARCH_WORK && self.prefix_ok(&model, &with_at(p)[..p + 1])
+                });
             }
             let Some(position) = position else { continue };
-            let need = required.iter().filter(|r| r.name == c.name && r.ns == c.ns).count();
-            let have = siblings.iter().filter(|(ns, l)| *l == c.name && *ns == c.ns.as_deref()).count();
+            let need = required.iter().filter(|r| r.name == c.name && r.ns == c.ns).count() as u64;
             out.push(ChildSuggestion {
                 name: c.name.clone(),
                 ns: c.ns.clone(),

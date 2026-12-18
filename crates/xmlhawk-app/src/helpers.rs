@@ -10,6 +10,91 @@ use xmlhawk_core::edit::{self, Patch};
 use xmlhawk_core::i18n::l;
 use xmlhawk_core::tr;
 
+/// Lo que muestra el panel, calculado una sola vez por documento, selección y
+/// esquema: preguntar al esquema qué cabe en cada sitio recorre el modelo de
+/// contenido y es caro para repetirlo en cada fotograma.
+/// Pestaña, versión del documento, nodo seleccionado, posición en el texto,
+/// esquema e idioma con que se calculó.
+type Key = (u64, u64, Option<NodeId>, Option<usize>, usize, u8);
+
+#[derive(Default)]
+pub struct Cache {
+    key: Option<Key>,
+    data: Option<Data>,
+}
+
+struct Data {
+    el: NodeId,
+    el_name: String,
+    decl: Option<xmlhawk_core::xsd::ElementDecl>,
+    allows_children: bool,
+    allows_any: bool,
+    inside: Vec<ChildSuggestion>,
+    /// Padre y elementos que pueden ir detrás del seleccionado.
+    after: Option<(NodeId, Vec<ChildSuggestion>)>,
+    attrs: Vec<AttrSuggestion>,
+    /// Título, información de valores, valor actual y atributo (si es de un atributo).
+    values: (String, ValueInfo, Option<String>, Option<usize>),
+}
+
+fn compute(tab: &DocTab, doc: &Document, assist: &Assist) -> Option<Data> {
+    let root = doc.root_element()?;
+    // Elemento de referencia: el seleccionado (o el padre de un texto), o la raíz.
+    let el = match tab.selected {
+        Some(s) if doc.node(s).is_element() => s,
+        Some(s) => doc.node(s).parent.filter(|&p| doc.node(p).is_element()).unwrap_or(root),
+        None => root,
+    };
+    let el_name = doc.node(el).name.display();
+    let Some(decl) = assist.decl_for_node(doc, el) else {
+        return Some(Data {
+            el,
+            el_name,
+            decl: None,
+            allows_children: false,
+            allows_any: false,
+            inside: Vec::new(),
+            after: None,
+            attrs: Vec::new(),
+            values: (String::new(), ValueInfo::default(), None, None),
+        });
+    };
+    let kids: Vec<NodeId> = doc.element_children(el).collect();
+    let inside = assist.children(&decl, &as_refs(&names_of(doc, &kids)));
+    let after = doc.node(el).parent.filter(|&p| doc.node(p).is_element()).and_then(|parent| {
+        let pdecl = assist.decl_for_node(doc, parent)?;
+        let sibs: Vec<NodeId> = doc.element_children(parent).collect();
+        let idx = sibs.iter().position(|&k| k == el).unwrap_or(0);
+        Some((parent, assist.insertable_at(&pdecl, &as_refs(&names_of(doc, &sibs)), idx + 1)))
+    });
+    let present: Vec<(Option<String>, String)> = doc.node(el).attributes.iter().map(|a| (a.name.ns.clone(), a.name.local.clone())).collect();
+    let attrs = assist.attributes(&decl, &as_refs(&present));
+    let target_attr = tab.selected_attr.filter(|&i| tab.selected == Some(el) && i < doc.node(el).attributes.len());
+    let values = match target_attr {
+        Some(i) => {
+            let a = &doc.node(el).attributes[i];
+            let info = assist.attribute_values(&decl, &a.name.local, a.name.ns.as_deref());
+            (tr!("Valores de «{}»", "Values of “{}”", a.name.display()), info, Some(a.value.clone()), Some(i))
+        }
+        None => {
+            let info = assist.element_values(&decl);
+            let cur = doc.is_simple_element(el).then(|| doc.simple_text(el));
+            (tr!("Valores de «{}»", "Values of “{}”", el_name), info, cur, None)
+        }
+    };
+    Some(Data {
+        el,
+        el_name,
+        allows_children: assist.allows_children(&decl),
+        allows_any: assist.allows_any(&decl),
+        decl: Some(decl),
+        inside,
+        after,
+        attrs,
+        values,
+    })
+}
+
 pub enum HelperAction {
     /// Inserta un elemento; el desplazamiento indica dónde queda, para seleccionarlo.
     Insert(Vec<Patch>, usize),
@@ -58,14 +143,14 @@ fn insert_patch(source: &str, doc: &Document, assist: &Assist, parent: NodeId, s
     (patch, at)
 }
 
-pub fn show(ui: &mut egui::Ui, tab: &DocTab, assist: Option<&Assist>) -> Option<HelperAction> {
+pub fn show(ui: &mut egui::Ui, tab: &DocTab, schema: Option<&std::sync::Arc<xmlhawk_core::xsd::Schema>>, cache: &mut Cache) -> Option<HelperAction> {
     let mut action = None;
     ui.label(RichText::new(with_icon(icon::EDIT, l("Ayudantes de entrada", "Entry helpers"))).font(crate::theme::semibold(13.5)));
     if tab.is_xsd() {
         ui.label(RichText::new(l("Los ayudantes se usan en documentos XML que indican su esquema.", "Helpers are used in XML documents that reference their schema.")).color(c().muted));
         return None;
     }
-    let Some(assist) = assist else {
+    let Some(schema) = schema else {
         match &tab.assist_error {
             Some(e) => ui.label(RichText::new(format!("⚠ {e}")).color(c().warn)),
             None => ui.label(
@@ -82,64 +167,57 @@ pub fn show(ui: &mut egui::Ui, tab: &DocTab, assist: Option<&Assist>) -> Option<
         ui.label(RichText::new(l("El documento no está bien formado.", "The document is not well-formed.")).color(c().muted));
         return None;
     };
-    let editable = tab.doc_current;
-    let root = doc.root_element()?;
-    // Elemento de referencia: el seleccionado (o el padre de un texto), o la raíz.
-    let el = match tab.selected {
-        Some(s) if doc.node(s).is_element() => s,
-        Some(s) => doc.node(s).parent.filter(|&p| doc.node(p).is_element()).unwrap_or(root),
-        None => root,
-    };
-    let el_name = doc.node(el).name.display();
-    let Some(decl) = assist.decl_for_node(doc, el) else {
-        ui.label(RichText::new(tr!("«{}» no está declarado en el esquema.", "“{}” is not declared in the schema.", el_name)).color(c().warn));
+    // Recalcular solo si cambió el documento, la selección o el esquema.
+    // (los títulos dependen del idioma)
+    let key = (tab.id, tab.version, tab.selected, tab.selected_attr, std::sync::Arc::as_ptr(schema) as usize, xmlhawk_core::i18n::lang() as u8);
+    if cache.key != Some(key) {
+        let assist = Assist::new(schema);
+        cache.data = compute(tab, doc, &assist);
+        cache.key = Some(key);
+    }
+    let data = cache.data.as_ref()?;
+    if data.decl.is_none() {
+        ui.label(RichText::new(tr!("«{}» no está declarado en el esquema.", "“{}” is not declared in the schema.", data.el_name)).color(c().warn));
         return None;
-    };
+    }
+    let editable = tab.doc_current;
     if !editable {
         ui.label(RichText::new(l("Corrige los errores del texto para poder insertar.", "Fix the errors in the text to be able to insert.")).color(c().warn).small());
     }
     let source = tab.source.as_str();
+    let (el, el_name) = (data.el, data.el_name.as_str());
 
     egui::ScrollArea::vertical().id_salt(("ayudantes", tab.id)).auto_shrink([false, false]).show(ui, |ui| {
         // ---- Elementos
         egui::CollapsingHeader::new(RichText::new(l("Elementos", "Elements")).strong()).id_salt("ay-elementos").default_open(true).show(ui, |ui| {
-            let kids: Vec<NodeId> = doc.element_children(el).collect();
-            let kid_names = names_of(doc, &kids);
-            let inside = assist.children(&decl, &as_refs(&kid_names));
-            if assist.allows_children(&decl) {
+            if data.allows_children {
                 ui.label(RichText::new(tr!("Dentro de «{}»", "Inside “{}”", el_name)).color(c().muted).small());
-                if inside.is_empty() {
+                if data.inside.is_empty() {
                     ui.label(RichText::new(l("(nada más que añadir)", "(nothing else to add)")).color(c().muted).italics());
                 }
-                for s in &inside {
+                for s in &data.inside {
                     if element_row(ui, s, editable) {
-                        let (p, at) = insert_patch(source, doc, assist, el, s);
+                        let (p, at) = insert_patch(source, doc, &Assist::new(schema), el, s);
                         action = Some(HelperAction::Insert(vec![p], at));
                     }
                 }
-                if assist.allows_any(&decl) {
+                if data.allows_any {
                     ui.label(RichText::new(l("· admite otros elementos (comodín)", "· allows other elements (wildcard)")).color(c().muted).small());
                 }
             } else {
                 ui.label(RichText::new(tr!("«{}» no admite elementos hijos.", "“{}” does not allow child elements.", el_name)).color(c().muted).small());
             }
             // Hermanos que pueden ir detrás.
-            if let Some(parent) = doc.node(el).parent.filter(|&p| doc.node(p).is_element()) {
-                if let Some(pdecl) = assist.decl_for_node(doc, parent) {
-                    let sibs: Vec<NodeId> = doc.element_children(parent).collect();
-                    let sib_names = names_of(doc, &sibs);
-                    let idx = sibs.iter().position(|&k| k == el).unwrap_or(0);
-                    let after = assist.insertable_at(&pdecl, &as_refs(&sib_names), idx + 1);
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(tr!("Después de «{}»", "After “{}”", el_name)).color(c().muted).small());
-                    if after.is_empty() {
-                        ui.label(RichText::new(l("(ninguno)", "(none)")).color(c().muted).italics());
-                    }
-                    for s in &after {
-                        if element_row(ui, s, editable) {
-                            let (p, at) = insert_patch(source, doc, assist, parent, s);
-                            action = Some(HelperAction::Insert(vec![p], at));
-                        }
+            if let Some((parent, after)) = &data.after {
+                ui.add_space(4.0);
+                ui.label(RichText::new(tr!("Después de «{}»", "After “{}”", el_name)).color(c().muted).small());
+                if after.is_empty() {
+                    ui.label(RichText::new(l("(ninguno)", "(none)")).color(c().muted).italics());
+                }
+                for s in after {
+                    if element_row(ui, s, editable) {
+                        let (p, at) = insert_patch(source, doc, &Assist::new(schema), *parent, s);
+                        action = Some(HelperAction::Insert(vec![p], at));
                     }
                 }
             }
@@ -150,14 +228,10 @@ pub fn show(ui: &mut egui::Ui, tab: &DocTab, assist: Option<&Assist>) -> Option<
             .id_salt("ay-atributos")
             .default_open(true)
             .show(ui, |ui| {
-                let n = doc.node(el);
-                let present: Vec<(Option<String>, String)> =
-                    n.attributes.iter().map(|a| (a.name.ns.clone(), a.name.local.clone())).collect();
-                let attrs = assist.attributes(&decl, &as_refs(&present));
-                if attrs.is_empty() {
+                if data.attrs.is_empty() {
                     ui.label(RichText::new(l("(no declara atributos)", "(no attributes declared)")).color(c().muted).italics());
                 }
-                for a in attrs.iter().filter(|a| !a.prohibited) {
+                for a in data.attrs.iter().filter(|a| !a.prohibited) {
                     if let Some(p) = attr_row(ui, doc, el, a, editable) {
                         action = Some(HelperAction::Patch(vec![p]));
                     }
@@ -165,24 +239,12 @@ pub fn show(ui: &mut egui::Ui, tab: &DocTab, assist: Option<&Assist>) -> Option<
             });
 
         // ---- Valores
-        let target_attr = tab.selected_attr.filter(|&i| tab.selected == Some(el) && i < doc.node(el).attributes.len());
-        let (title, info, current) = match target_attr {
-            Some(i) => {
-                let a = &doc.node(el).attributes[i];
-                let info = assist.attribute_values(&decl, &a.name.local, a.name.ns.as_deref());
-                (tr!("Valores de «{}»", "Values of “{}”", a.name.display()), info, Some(a.value.clone()))
-            }
-            None => {
-                let info = assist.element_values(&decl);
-                let cur = doc.is_simple_element(el).then(|| doc.simple_text(el));
-                (tr!("Valores de «{}»", "Values of “{}”", el_name), info, cur)
-            }
-        };
+        let (title, info, current, target_attr) = &data.values;
         if !info.values.is_empty() || !info.facets.is_empty() || info.type_label.is_some() {
             egui::CollapsingHeader::new(RichText::new(title).strong()).id_salt("ay-valores").default_open(true).show(ui, |ui| {
-                if let Some(v) = value_section(ui, &info, current.as_deref(), editable) {
+                if let Some(v) = value_section(ui, info, current.as_deref(), editable) {
                     let patch = match target_attr {
-                        Some(i) => Some(edit::set_attribute_value(source, doc, el, i, &v)),
+                        Some(i) => Some(edit::set_attribute_value(source, doc, el, *i, &v)),
                         None => edit::set_element_text(doc, el, &v),
                     };
                     if let Some(p) = patch {

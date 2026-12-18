@@ -573,6 +573,7 @@ impl<'a> V<'a> {
             schema,
             subst: &subst,
             expected: BTreeMap::new(),
+            record: true,
             max_pos: 0,
             budget: 200_000,
             depth: 0,
@@ -928,8 +929,11 @@ pub(crate) struct Sim<'p> {
     pub(crate) names: &'p [(Option<&'p str>, &'p str)],
     pub(crate) schema: &'p Schema,
     pub(crate) subst: &'p HashMap<(Option<String>, String), Vec<&'p ElementDecl>>,
-    /// Nombres que se intentaron en cada posición (para los mensajes).
+    /// Nombres que se intentaron en cada posición (para los mensajes). Solo
+    /// cuenta la posición más lejana, así que no se anotan las anteriores.
     pub(crate) expected: BTreeMap<usize, BTreeSet<String>>,
+    /// Anotar `expected` (la validación sí; los ayudantes no lo necesitan).
+    pub(crate) record: bool,
     /// Posición más lejana alcanzada.
     pub(crate) max_pos: usize,
     pub(crate) budget: usize,
@@ -938,7 +942,7 @@ pub(crate) struct Sim<'p> {
 
 impl<'p> Sim<'p> {
     pub(crate) fn new(names: &'p [(Option<&'p str>, &'p str)], schema: &'p Schema, subst: &'p SubstMap<'p>) -> Self {
-        Sim { names, schema, subst, expected: BTreeMap::new(), max_pos: 0, budget: 200_000, depth: 0 }
+        Sim { names, schema, subst, expected: BTreeMap::new(), record: false, max_pos: 0, budget: 200_000, depth: 0 }
     }
 
     /// ¿Acepta el modelo la secuencia completa de nombres?
@@ -993,7 +997,12 @@ impl Sim<'_> {
                 let d = self.schema.resolve_element(e);
                 let members = self.subst.get(&(d.ns.clone(), d.name.clone()));
                 for &pos in starts {
-                    self.expected.entry(pos).or_default().insert(d.name.clone());
+                    if self.record && pos >= self.max_pos {
+                        let set = self.expected.entry(pos).or_default();
+                        if !set.contains(&d.name) {
+                            set.insert(d.name.clone());
+                        }
+                    }
                     if pos < n {
                         let (cns, cl) = self.names[pos];
                         let hit = (cl == d.name && cns == d.ns.as_deref())
@@ -1007,7 +1016,9 @@ impl Sim<'_> {
             }
             Particle::Any { wildcard, .. } => {
                 for &pos in starts {
-                    self.expected.entry(pos).or_default().insert(l("cualquier elemento", "any element").into());
+                    if self.record && pos >= self.max_pos {
+                        self.expected.entry(pos).or_default().insert(l("cualquier elemento", "any element").into());
+                    }
                     if pos < n && wildcard.allows(self.names[pos].0) {
                         out.insert(pos + 1);
                         self.max_pos = self.max_pos.max(pos + 1);
