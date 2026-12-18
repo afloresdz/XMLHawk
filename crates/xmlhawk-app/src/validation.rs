@@ -98,46 +98,73 @@ impl Loaded {
 /// `open_text` devuelve el texto de un archivo si está abierto en el editor
 /// (así se valida contra la versión que se está editando, aunque no esté guardada).
 pub fn load(roots: Vec<(Source, Option<String>)>, open_text: &dyn Fn(&Path) -> Option<String>) -> Result<Loaded, String> {
-    let mut queue: Vec<(Source, Option<String>, bool)> = roots.into_iter().map(|(s, c)| (s, c, true)).collect();
+    let parts = load_parts(roots.into_iter().map(|(s, c)| (s, c, None)).collect(), open_text, false)?;
+    Ok(parts.merged())
+}
+
+/// Un archivo de esquema cargado, sin combinar con los demás.
+pub struct Part {
+    pub source: Source,
+    /// Cómo se llegó a él (`None` en los archivos de partida).
+    pub kind: Option<IncludeKind>,
+    /// Sus componentes llevan `src` = posición en la lista + 1.
+    pub schema: Schema,
+}
+
+/// Archivos de esquema cargados por separado, en el orden en que se cargaron.
+pub struct Parts {
+    pub parts: Vec<Part>,
+    /// Inclusiones que no se pudieron cargar.
+    pub warnings: Vec<String>,
+}
+
+impl Parts {
+    /// Todos los componentes en un solo esquema.
+    pub fn merged(self) -> Loaded {
+        let mut merged: Option<Schema> = None;
+        let mut files = Vec::new();
+        for p in self.parts {
+            files.push(p.source.label());
+            match merged.as_mut() {
+                Some(m) => m.merge(p.schema),
+                None => merged = Some(p.schema),
+            }
+        }
+        Loaded { schema: merged.unwrap_or_default(), files, warnings: self.warnings }
+    }
+}
+
+/// Como [`load`], pero devuelve cada archivo por separado. Cada raíz lleva
+/// cómo se llegó a ella: `None` si es un esquema de partida, o el
+/// `xs:include`/`xs:import` de un documento (entonces, si falta, es un aviso
+/// y no un error). Con `lenient`, un
+/// archivo que no se puede leer o no es un esquema se anota como aviso y se
+/// sigue con los demás (para mostrar lo que sí se pudo cargar).
+pub fn load_parts(
+    roots: Vec<(Source, Option<String>, Option<IncludeKind>)>,
+    open_text: &dyn Fn(&Path) -> Option<String>,
+    lenient: bool,
+) -> Result<Parts, String> {
+    let mut queue: Vec<(Source, Option<String>, Option<IncludeKind>, bool)> =
+        roots.into_iter().map(|(s, c, k)| (s, c, k, k.is_none())).collect();
     queue.reverse();
     let mut seen = HashSet::new();
-    let mut merged: Option<Schema> = None;
-    let mut files = Vec::new();
+    let mut parts: Vec<Part> = Vec::new();
     let mut warnings = Vec::new();
-    while let Some((src, chameleon, is_root)) = queue.pop() {
+    while let Some((src, chameleon, kind, is_root)) = queue.pop() {
         if !seen.insert(src.key()) {
             continue;
         }
-        let text = match &src {
-            Source::File(p) => match open_text(p) {
-                Some(t) => t,
-                None => match std::fs::read(p) {
-                    Ok(bytes) => decode(&bytes).0,
-                    Err(e) => {
-                        let msg = tr!("No se puede leer el esquema {}: {e}", "Cannot read the schema {}: {e}", p.display());
-                        if is_root {
-                            return Err(msg);
-                        }
-                        warnings.push(msg);
-                        continue;
-                    }
-                },
-            },
-            Source::Sample(n) => match samples::get(n) {
-                Some(t) => t.to_string(),
-                None => return Err(tr!("No se encuentra el esquema {n}", "Schema {n} not found")),
-            },
-        };
-        let doc = Document::parse(&text).map_err(|e| {
-            tr!("El esquema {} no está bien formado: {} (línea {}, columna {})", "The schema {} is not well-formed: {} (line {}, column {})",
-                src.label(),
-                e.message,
-                e.pos.line,
-                e.pos.col
-            )
-        })?;
-        let Some(schema) = Schema::from_document_with(&doc, chameleon) else {
-            return Err(tr!("{} no es un esquema XSD (su raíz no es xs:schema)", "{} is not an XSD schema (its root is not xs:schema)", src.label()));
+        let index = u16::try_from(parts.len() + 1).unwrap_or(u16::MAX);
+        let schema = match read_schema(&src, chameleon, index, open_text) {
+            Ok(s) => s,
+            // Al validar, un archivo incluido que no existe es un aviso, pero uno
+            // mal formado o que no es un esquema es un error.
+            Err((unreadable, msg)) if lenient || (unreadable && !is_root) => {
+                warnings.push(msg);
+                continue;
+            }
+            Err((_, msg)) => return Err(msg),
         };
         for inc in &schema.includes {
             let Some(loc) = &inc.location else { continue };
@@ -147,7 +174,7 @@ pub fn load(roots: Vec<(Source, Option<String>)>, open_text: &dyn Fn(&Path) -> O
                         IncludeKind::Import => None,
                         _ => schema.target_ns.clone(),
                     };
-                    queue.push((s, cham, false));
+                    queue.push((s, cham, Some(inc.kind), false));
                 }
                 Err(w) => {
                     // El espacio de nombres xml: se acepta siempre, no hace falta su esquema.
@@ -157,13 +184,42 @@ pub fn load(roots: Vec<(Source, Option<String>)>, open_text: &dyn Fn(&Path) -> O
                 }
             }
         }
-        files.push(src.label());
-        match merged.as_mut() {
-            Some(m) => m.merge(schema),
-            None => merged = Some(schema),
-        }
+        parts.push(Part { source: src, kind, schema });
     }
-    Ok(Loaded { schema: merged.unwrap_or_default(), files, warnings })
+    Ok(Parts { parts, warnings })
+}
+
+/// Lee y analiza un archivo de esquema; sus componentes llevan `src` = `index`.
+/// El error indica si el archivo no se pudo leer (`true`) o no es válido.
+fn read_schema(
+    src: &Source,
+    chameleon: Option<String>,
+    index: u16,
+    open_text: &dyn Fn(&Path) -> Option<String>,
+) -> Result<Schema, (bool, String)> {
+    let text = match src {
+        Source::File(p) => match open_text(p) {
+            Some(t) => t,
+            None => match std::fs::read(p) {
+                Ok(bytes) => decode(&bytes).0,
+                Err(e) => return Err((true, tr!("No se puede leer el esquema {}: {e}", "Cannot read the schema {}: {e}", p.display()))),
+            },
+        },
+        Source::Sample(n) => match samples::get(n) {
+            Some(t) => t.to_string(),
+            None => return Err((true, tr!("No se encuentra el esquema {n}", "Schema {n} not found"))),
+        },
+    };
+    let doc = Document::parse(&text).map_err(|e| {
+        (false, tr!("El esquema {} no está bien formado: {} (línea {}, columna {})", "The schema {} is not well-formed: {} (line {}, column {})",
+            src.label(),
+            e.message,
+            e.pos.line,
+            e.pos.col
+        ))
+    })?;
+    Schema::from_document_src(&doc, chameleon, index)
+        .ok_or_else(|| (false, tr!("{} no es un esquema XSD (su raíz no es xs:schema)", "{} is not an XSD schema (its root is not xs:schema)", src.label())))
 }
 
 /// Ubicaciones de esquema que indica un documento en su elemento raíz.
@@ -306,6 +362,38 @@ mod tests {
         assert_eq!(l.schema.complex_types[0].ns.as_deref(), Some("urn:t"));
         let doc = Document::parse(r#"<r xmlns="urn:t"/>"#).unwrap();
         assert!(xmlhawk_core::validate::validate(&doc, &l.schema).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Los incluidos de un XSD por separado (para el diagrama): cada uno con su
+    /// `src`, y los que faltan como aviso.
+    #[test]
+    fn loads_included_parts() {
+        let dir = std::env::temp_dir().join(format!("xmlhawk-partes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("a.xsd"),
+            r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:include schemaLocation="b.xsd"/>
+                 <xs:complexType name="A"><xs:sequence><xs:element name="x" type="xs:string"/></xs:sequence></xs:complexType></xs:schema>"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("b.xsd"), r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:simpleType name="B"><xs:restriction base="xs:string"/></xs:simpleType></xs:schema>"#).unwrap();
+        std::fs::write(dir.join("roto.xsd"), "<xs:schema").unwrap();
+        let roots = |names: &[&str]| -> Vec<(Source, Option<String>, Option<IncludeKind>)> {
+            names.iter().map(|n| (Source::File(dir.join(n)), None, Some(IncludeKind::Include))).collect()
+        };
+        let p = load_parts(roots(&["a.xsd", "falta.xsd"]), &|_| None, true).unwrap();
+        assert_eq!(p.parts.iter().map(|p| p.source.label()).collect::<Vec<_>>(), ["a.xsd", "b.xsd"]);
+        assert_eq!(p.parts[0].schema.complex_types[0].src, 1);
+        assert_eq!(p.parts[1].schema.simple_types[0].src, 2);
+        assert_eq!(p.parts[1].kind, Some(IncludeKind::Include));
+        assert_eq!(p.warnings.len(), 1, "{:?}", p.warnings);
+        // Al validar: falta un incluido → aviso; uno mal formado → error.
+        assert!(load_parts(roots(&["a.xsd", "falta.xsd"]), &|_| None, false).is_ok());
+        assert!(load_parts(roots(&["roto.xsd"]), &|_| None, false).is_err());
+        assert!(load_parts(roots(&["roto.xsd"]), &|_| None, true).is_ok());
+        // Un esquema de partida que falta sigue siendo un error.
+        assert!(load(vec![(Source::File(dir.join("falta.xsd")), None)], &|_| None).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

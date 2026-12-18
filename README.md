@@ -183,6 +183,11 @@ no extra DLLs. Each release is built and started on Windows by
   optional items with a dashed border, repeatable items with a stacked box,
   attributes, documentation and inheritance by extension.
 - On-demand expansion (with recursion detection), *Expand all* and zoom.
+- Schemas pulled in with `xs:include` and `xs:import` (also `xs:redefine` and
+  `xs:override`) are loaded too: their components are listed by file, the
+  diagram follows references into them, and *Go to definition* opens the file
+  that defines each component. A missing file is reported and the rest still
+  loads.
 
 </details>
 
@@ -197,7 +202,8 @@ no extra DLLs. Each release is built and started on Windows by
   (pattern, enumeration, lengths, ranges, digits), lists and unions, `xsi:type`,
   `xsi:nil`, fixed values and `ID`/`IDREF`.
 - Messages say what was expected at each point.
-- In an XSD, F8 checks that all its references (types, groups, elements) resolve.
+- In an XSD, F8 checks that all its references (types, groups, elements) resolve,
+  including those defined in its included and imported schemas.
 
 </details>
 
@@ -266,7 +272,7 @@ no extra DLLs. Each release is built and started on Windows by
 - [x] XPath 3.1
 - [x] Sample XML generation from an XSD
 - [x] XSD schema generation from an XML document
-- [ ] Show `xs:include` / `xs:import` components in the diagram
+- [x] Components from `xs:include` / `xs:import` in the schema view
 - [ ] Identity constraints (`key`, `keyref`, `unique`) and remote schemas (`http://`)
 - [ ] XSLT and XQuery
 - [ ] Find and replace, document comparison

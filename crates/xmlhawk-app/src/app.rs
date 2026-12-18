@@ -452,7 +452,7 @@ impl XmlHawkApp {
                 match schemas::resolve_location(base.as_ref(), loc) {
                     Ok(s) => {
                         let cham = if inc.kind == xmlhawk_core::xsd::IncludeKind::Import { None } else { main.target_ns.clone() };
-                        roots.push((s, cham));
+                        roots.push((s, cham, Some(inc.kind)));
                     }
                     Err(w) => {
                         if inc.namespace.as_deref() != Some("http://www.w3.org/XML/1998/namespace") {
@@ -461,10 +461,11 @@ impl XmlHawkApp {
                     }
                 }
             }
+            // Un archivo incluido que falta es un aviso; se comprueba lo demás.
             let loaded = if roots.is_empty() {
                 Ok(schemas::Loaded { schema: Schema::default(), files: Vec::new(), warnings: Vec::new() })
             } else {
-                schemas::load(roots, &opener)
+                schemas::load_parts(roots, &opener, false).map(schemas::Parts::merged)
             };
             match loaded {
                 Ok(l) => {
@@ -595,27 +596,11 @@ impl XmlHawkApp {
             Source::Sample(n) => n.clone(),
         };
         let (schema, location, label, preferred_root) = if let Some(st) = &tab.schema {
-            let main = st.schema.clone();
-            let mut roots = Vec::new();
-            for inc in &main.includes {
-                let Some(loc) = &inc.location else { continue };
-                if let Ok(s) = schemas::resolve_location(base.as_ref(), loc) {
-                    let cham = if inc.kind == xmlhawk_core::xsd::IncludeKind::Import { None } else { main.target_ns.clone() };
-                    roots.push((s, cham));
-                }
-            }
-            let mut all = main.clone();
-            if !roots.is_empty() {
-                let tabs = &self.tabs;
-                let opener = |p: &Path| tabs.iter().find(|t| t.path.as_deref() == Some(p)).map(|t| t.source.clone());
-                if let Ok(l) = schemas::load(roots, &opener) {
-                    all.merge(l.schema);
-                }
-            }
+            // `full` ya lleva los esquemas incluidos o importados.
             let shown = st.showing.and_then(|(c, i)| {
-                (c == crate::tab::Component::Element).then(|| main.elements.get(i).map(|e| e.name.clone())).flatten()
+                (c == crate::tab::Component::Element).then(|| st.full.elements.get(i).map(|e| e.name.clone())).flatten()
             });
-            (Arc::new(all), base.as_ref().map(location_of), tab.title.clone(), shown)
+            (Arc::new(st.full.clone()), base.as_ref().map(location_of), tab.title.clone(), shown)
         } else if let (Some(schema), Some(doc)) = (tab.assist_schema.clone(), tab.doc.as_ref()) {
             let loc = schemas::schema_locations(doc)
                 .first()
@@ -1375,10 +1360,8 @@ impl XmlHawkApp {
                 if wants_generate {
                     self.open_generate_dialog();
                 }
-                if let Some(n) = jump {
-                    let t = &mut self.tabs[active];
-                    t.select(n, true);
-                    t.view = View::Text;
+                if let Some(def) = jump {
+                    self.jump_to_definition(active, def);
                 }
             }
         });
@@ -1494,6 +1477,95 @@ impl XmlHawkApp {
         }
     }
 
+    /// Carga los esquemas que incluye o importa el XSD activo, para el diagrama.
+    /// Se recargan cuando cambian sus `xs:include` / `xs:import` o al pedirlo.
+    fn ensure_schema_includes(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(st) = tab.schema.as_ref() else { return };
+        let base = match &tab.path {
+            Some(p) => Some(Source::File(p.clone())),
+            None => samples::get(&tab.title).map(|_| Source::Sample(tab.title.clone())),
+        };
+        let mut key = format!("{:?}|{:?}", base.as_ref().map(|b| b.label()), st.schema.target_ns);
+        for inc in &st.schema.includes {
+            key.push_str(&format!("|{:?} {:?} {:?}", inc.kind, inc.location, inc.namespace));
+        }
+        let reload = st.reload_requested;
+        let current = tab.included.as_ref().map(|i| i.key.as_str()).unwrap_or("");
+        if key == current && !reload {
+            return;
+        }
+        if st.schema.includes.is_empty() && tab.included.is_none() {
+            return;
+        }
+        let mut roots = Vec::new();
+        let mut warnings = Vec::new();
+        for inc in &st.schema.includes {
+            let Some(loc) = &inc.location else { continue };
+            match schemas::resolve_location(base.as_ref(), loc) {
+                Ok(s) => {
+                    let cham = if inc.kind == xmlhawk_core::xsd::IncludeKind::Import { None } else { st.schema.target_ns.clone() };
+                    roots.push((s, cham, inc.kind));
+                }
+                Err(w) => {
+                    if inc.namespace.as_deref() != Some("http://www.w3.org/XML/1998/namespace") {
+                        warnings.push(w);
+                    }
+                }
+            }
+        }
+        let tabs = &self.tabs;
+        let opener = |p: &Path| tabs.iter().find(|t| t.path.as_deref() == Some(p)).map(|t| t.source.clone());
+        let loaded = schemas::load_parts(roots.into_iter().map(|(s, c, k)| (s, c, Some(k))).collect(), &opener, true);
+        let included = match loaded {
+            Ok(l) => {
+                warnings.extend(l.warnings);
+                crate::tab::IncludedSchemas { key, parts: l.parts, warnings }
+            }
+            Err(e) => {
+                warnings.push(e);
+                crate::tab::IncludedSchemas { key, parts: Vec::new(), warnings }
+            }
+        };
+        let t = &mut self.tabs[self.active];
+        t.included = Some(included);
+        if let Some(st) = t.schema.as_mut() {
+            st.reload_requested = false;
+        }
+        t.refresh_schema_view();
+    }
+
+    /// Salta a la definición de un componente del esquema: en el propio
+    /// documento (`src` 0) o en el archivo incluido del que viene, que se abre.
+    fn jump_to_definition(&mut self, tab_index: usize, (src, node): (u16, NodeId)) {
+        if src == 0 {
+            let t = &mut self.tabs[tab_index];
+            t.select(node, true);
+            t.view = View::Text;
+            return;
+        }
+        let source = self.tabs[tab_index]
+            .schema
+            .as_ref()
+            .and_then(|st| st.parts.get(src as usize))
+            .and_then(|p| p.source.clone());
+        match source {
+            Some(Source::File(path)) => {
+                let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                let target = canon(&path);
+                match self.tabs.iter().position(|t| t.path.as_deref().map(canon).as_ref() == Some(&target)) {
+                    Some(i) => self.active = i,
+                    None => self.open_path(&path),
+                }
+            }
+            Some(Source::Sample(name)) => self.open_sample(&name),
+            None => return,
+        }
+        let t = &mut self.tabs[self.active];
+        t.select(node, true);
+        t.view = View::Text;
+    }
+
     fn helpers_panel(&mut self, ui: &mut egui::Ui) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let schema = tab.assist_schema.clone();
@@ -1548,9 +1620,8 @@ impl XmlHawkApp {
             t.select(id, jump_text);
             self.last_selection = (tab_id, Some(id));
         }
-        if let Some(n) = jump {
-            t.select(n, true);
-            t.view = View::Text;
+        if let Some(def) = jump {
+            self.jump_to_definition(self.active, def);
         }
     }
 
@@ -2025,6 +2096,7 @@ impl eframe::App for XmlHawkApp {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
         self.ensure_assist_schema();
+        self.ensure_schema_includes();
 
         // Archivos arrastrados a la ventana
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());

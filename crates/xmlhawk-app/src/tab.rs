@@ -5,7 +5,8 @@ use xmlhawk_core::doc::{Document, NodeId, NodeKind, WellFormedError, ROOT};
 use xmlhawk_core::edit::{self, Patch};
 use xmlhawk_core::xpath::XPathItem;
 use xmlhawk_core::validate::{self, Issue};
-use xmlhawk_core::xsd::Schema;
+use xmlhawk_core::xsd::{IncludeKind, Schema};
+use crate::validation::Source;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::path::{Path, PathBuf};
@@ -134,7 +135,15 @@ pub struct CellEdit {
 
 /// Estado de la vista de esquema.
 pub struct SchemaState {
+    /// Esquema del documento (sin sus inclusiones).
     pub schema: Schema,
+    /// El documento y los esquemas que incluye o importa, combinados: es lo que
+    /// se dibuja y lo que indexan `showing` y la lista de componentes.
+    pub full: Schema,
+    /// Archivos que forman `full`: el documento (posición 0) y los incluidos.
+    pub parts: Vec<SchemaPart>,
+    /// Inclusiones que no se pudieron cargar.
+    pub include_warnings: Vec<String>,
     pub root: Option<xmlhawk_core::xsd::DNode>,
     /// Qué componente se está mostrando: (tipo, índice).
     pub showing: Option<(Component, usize)>,
@@ -145,6 +154,15 @@ pub struct SchemaState {
     pub show_docs: bool,
     /// Se pulsó «Generar XML de ejemplo» en la vista de esquema.
     pub generate_requested: bool,
+    /// Se pidió volver a cargar los esquemas incluidos.
+    pub reload_requested: bool,
+}
+
+impl SchemaState {
+    /// Archivo del que viene un componente (por su `src`).
+    pub fn part_label(&self, src: u16) -> Option<&str> {
+        self.parts.get(src as usize).map(|p| p.label.as_str())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +172,63 @@ pub enum Component {
     SimpleType,
     Group,
     AttributeGroup,
+}
+
+impl Component {
+    pub const ALL: [Component; 5] =
+        [Component::Element, Component::ComplexType, Component::SimpleType, Component::Group, Component::AttributeGroup];
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Nombre y archivo de origen del componente `i` de `schema`.
+    pub fn key(self, schema: &Schema, i: usize) -> Option<(String, u16)> {
+        match self {
+            Component::Element => schema.elements.get(i).map(|e| (e.name.clone(), e.src)),
+            Component::ComplexType => schema.complex_types.get(i).map(|t| (t.name.clone().unwrap_or_default(), t.src)),
+            Component::SimpleType => schema.simple_types.get(i).map(|t| (t.name.clone().unwrap_or_default(), t.src)),
+            Component::Group => schema.groups.get(i).map(|g| (g.name.clone(), g.src)),
+            Component::AttributeGroup => schema.attribute_groups.get(i).map(|g| (g.name.clone(), g.src)),
+        }
+    }
+
+    fn count(self, schema: &Schema) -> usize {
+        match self {
+            Component::Element => schema.elements.len(),
+            Component::ComplexType => schema.complex_types.len(),
+            Component::SimpleType => schema.simple_types.len(),
+            Component::Group => schema.groups.len(),
+            Component::AttributeGroup => schema.attribute_groups.len(),
+        }
+    }
+}
+
+/// Un archivo de los que forman el esquema mostrado.
+pub struct SchemaPart {
+    /// Nombre para mostrar.
+    pub label: String,
+    /// Cómo se llegó a él (`None`: el propio documento).
+    pub kind: Option<IncludeKind>,
+    pub target_ns: Option<String>,
+    /// Dónde está (para abrirlo); `None` en el propio documento.
+    pub source: Option<Source>,
+    /// Posiciones de sus componentes en `SchemaState::full`, por tipo de componente.
+    ranges: [std::ops::Range<usize>; 5],
+}
+
+impl SchemaPart {
+    pub fn range(&self, c: Component) -> std::ops::Range<usize> {
+        self.ranges[c.index()].clone()
+    }
+}
+
+/// Esquemas incluidos o importados por un XSD, cargados para la vista de esquema.
+pub struct IncludedSchemas {
+    /// Inclusiones con las que se cargaron (para saber cuándo recargar).
+    pub key: String,
+    pub parts: Vec<crate::validation::Part>,
+    pub warnings: Vec<String>,
 }
 
 /// Qué se comprobó en la última validación.
@@ -236,6 +311,8 @@ pub struct DocTab {
     pub selected_attr: Option<usize>,
     pub grid: GridState,
     pub schema: Option<SchemaState>,
+    /// Esquemas que incluye o importa este XSD (para el diagrama).
+    pub included: Option<IncludedSchemas>,
     pub xpath: XPathState,
     pub validation: Option<ValidationState>,
     /// Esquema para los ayudantes de entrada (se carga al abrir el documento).
@@ -272,6 +349,7 @@ impl DocTab {
             selected_attr: None,
             grid: GridState::default(),
             schema: None,
+            included: None,
             xpath: XPathState { expr: String::new(), result: None, default_ns: None, elapsed_ms: 0.0 },
             validation: None,
             assist_schema: None,
@@ -367,6 +445,9 @@ impl DocTab {
             Some(schema) => {
                 let prev = self.schema.take();
                 let mut st = SchemaState {
+                    full: schema.clone(),
+                    parts: Vec::new(),
+                    include_warnings: Vec::new(),
                     schema,
                     root: None,
                     showing: None,
@@ -375,25 +456,62 @@ impl DocTab {
                     show_types: true,
                     show_docs: true,
                     generate_requested: false,
+                    reload_requested: false,
                 };
+                st.parts.push(SchemaPart {
+                    label: self.title.clone(),
+                    kind: None,
+                    target_ns: st.schema.target_ns.clone(),
+                    source: None,
+                    ranges: Component::ALL.map(|c| 0..c.count(&st.schema)),
+                });
+                if let Some(inc) = &self.included {
+                    for p in &inc.parts {
+                        let start = Component::ALL.map(|c| c.count(&st.full));
+                        st.full.merge(p.schema.clone());
+                        st.parts.push(SchemaPart {
+                            label: p.source.label(),
+                            kind: p.kind,
+                            target_ns: p.schema.target_ns.clone(),
+                            source: Some(p.source.clone()),
+                            ranges: Component::ALL.map(|c| start[c.index()]..c.count(&st.full)),
+                        });
+                    }
+                    st.include_warnings = inc.warnings.clone();
+                }
                 if let Some(prev) = prev {
                     st.zoom = prev.zoom;
                     st.show_types = prev.show_types;
                     st.show_docs = prev.show_docs;
                     st.selected = prev.selected;
-                    if let Some((c, i)) = prev.showing {
-                        crate::schema_view::show_component(&mut st, c, i);
+                    // El mismo componente puede cambiar de posición: se busca por nombre y archivo.
+                    let found = prev.showing.and_then(|(c, i)| {
+                        let key = c.key(&prev.full, i)?;
+                        (0..c.count(&st.full)).find(|&j| c.key(&st.full, j).as_ref() == Some(&key)).map(|j| (c, j))
+                    });
+                    if let Some((c, j)) = found {
+                        crate::schema_view::show_component(&mut st, c, j);
                         if let (Some(old), Some(new)) = (prev.root.as_ref(), st.root.as_mut()) {
-                            crate::schema_view::restore_expansion(&st.schema, old, new);
+                            crate::schema_view::restore_expansion(&st.full, old, new);
                         }
                     }
                 }
-                if st.showing.is_none() && !st.schema.elements.is_empty() {
+                if st.showing.is_none() && !st.full.elements.is_empty() {
                     crate::schema_view::show_component(&mut st, Component::Element, 0);
                 }
                 self.schema = Some(st);
             }
             None => self.schema = None,
+        }
+    }
+
+    /// Vuelve a montar la vista de esquema (tras cargar sus inclusiones).
+    pub fn refresh_schema_view(&mut self) {
+        if let Some(doc) = self.doc.take() {
+            if self.doc_current {
+                self.update_schema(&doc);
+            }
+            self.doc = Some(doc);
         }
     }
 
@@ -481,7 +599,7 @@ impl DocTab {
         self.selected = Some(id);
         self.selected_attr = None;
         if jump {
-            if let Some(d) = &self.doc {
+            if let Some(d) = self.doc.as_ref().filter(|d| id < d.nodes.len()) {
                 let n = d.node(id);
                 let end = if n.is_element() { n.start_tag_end } else { n.range.end };
                 self.pending_jump = Some(n.range.start..end);

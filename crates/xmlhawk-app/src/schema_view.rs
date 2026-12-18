@@ -9,6 +9,7 @@
 use xmlhawk_core::i18n::l;
 use xmlhawk_core::tr;
 use crate::tab::{Component, DocTab, SchemaState};
+use xmlhawk_core::xsd::IncludeKind;
 use crate::theme::{with_icon, *};
 use eframe::egui::{self, pos2, vec2, Color32, FontId, Galley, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use xmlhawk_core::doc::NodeId;
@@ -26,9 +27,9 @@ pub fn show_component(st: &mut SchemaState, c: Component, i: usize) {
     st.showing = Some((c, i));
     st.selected = Some(Vec::new());
     st.root = match c {
-        Component::Element => st.schema.diagram_for_element(i),
-        Component::ComplexType => st.schema.diagram_for_complex_type(i),
-        Component::Group => st.schema.diagram_for_group(i),
+        Component::Element => st.full.diagram_for_element(i),
+        Component::ComplexType => st.full.diagram_for_complex_type(i),
+        Component::Group => st.full.diagram_for_group(i),
         Component::SimpleType | Component::AttributeGroup => None,
     };
 }
@@ -83,11 +84,14 @@ enum Act {
     Toggle(Vec<usize>),
     Select(Vec<usize>),
     ExpandAll(Vec<usize>),
-    Jump(NodeId),
+    /// Ir a la definición: archivo (`src`) y nodo dentro de él.
+    Jump(u16, NodeId),
+    Reload,
 }
 
-/// Dibuja la vista. Devuelve un nodo del texto al que saltar, si se pidió.
-pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Option<NodeId> {
+/// Dibuja la vista. Devuelve la definición a la que saltar, si se pidió:
+/// el archivo (`src`, 0 para el propio documento) y el nodo.
+pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Option<(u16, NodeId)> {
     let tab_id = tab.id;
     let Some(st) = tab.schema.as_mut() else {
         ui.label(l("Este documento no es un esquema XSD.", "This document is not an XSD schema."));
@@ -108,21 +112,23 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Option<NodeId> {
         ui.separator();
         match st.showing {
             Some((Component::SimpleType, i)) => {
-                if let Some(t) = st.schema.simple_types.get(i) {
-                    egui::ScrollArea::vertical().show(ui, |ui| simple_type_card(ui, t, &mut acts));
+                if let Some(t) = st.full.simple_types.get(i) {
+                    let from = st.part_label(t.src).filter(|_| t.src != 0);
+                    egui::ScrollArea::vertical().show(ui, |ui| simple_type_card(ui, t, from, &mut acts));
                 }
             }
             Some((Component::AttributeGroup, i)) => {
-                if let Some(g) = st.schema.attribute_groups.get(i).cloned() {
+                if let Some(g) = st.full.attribute_groups.get(i).cloned() {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         ui.heading(tr!("Grupo de atributos «{}»", "Attribute group “{}”", g.name));
                         if let Some(d) = &g.doc {
                             ui.label(RichText::new(d).italics().color(c().muted));
                         }
                         let ct = xmlhawk_core::xsd::ComplexType { attributes: g.attributes.clone(), ..Default::default() };
-                        attributes_table(ui, &st.schema.effective_attributes(&ct, 0));
+                        attributes_table(ui, &st.full.effective_attributes(&ct, 0));
+                        defined_in(ui, st.part_label(g.src).filter(|_| g.src != 0));
                         if ui.link(l("Ir a la definición", "Go to definition")).clicked() {
-                            acts.push(Act::Jump(g.node));
+                            acts.push(Act::Jump(g.src, g.node));
                         }
                     });
                 }
@@ -137,7 +143,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Option<NodeId> {
             Act::Show(c, i) => show_component(st, c, i),
             Act::Select(p) => st.selected = Some(p),
             Act::Toggle(p) => {
-                let schema = &st.schema;
+                let schema = &st.full;
                 if let Some(n) = st.root.as_mut().and_then(|r| node_at_mut(r, &p)) {
                     if n.expanded {
                         n.expanded = false;
@@ -150,15 +156,34 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Option<NodeId> {
                 st.selected = Some(p);
             }
             Act::ExpandAll(p) => {
-                let schema = &st.schema;
+                let schema = &st.full;
                 if let Some(n) = st.root.as_mut().and_then(|r| node_at_mut(r, &p)) {
                     expand_all(schema, n, 8);
                 }
             }
-            Act::Jump(n) => jump = Some(n),
+            Act::Jump(src, n) => jump = Some((src, n)),
+            Act::Reload => st.reload_requested = true,
         }
     }
     jump
+}
+
+/// Cómo llegó un archivo al esquema, para la lista de componentes.
+fn part_kind_label(kind: Option<IncludeKind>) -> &'static str {
+    match kind {
+        None => l("este esquema", "this schema"),
+        Some(IncludeKind::Include) => l("incluido", "included"),
+        Some(IncludeKind::Import) => l("importado", "imported"),
+        Some(IncludeKind::Redefine) => l("redefinido", "redefined"),
+        Some(IncludeKind::Override) => l("sustituido", "overridden"),
+    }
+}
+
+/// «Definido en …» para los componentes de otro archivo.
+fn defined_in(ui: &mut egui::Ui, from: Option<&str>) {
+    if let Some(f) = from {
+        ui.label(RichText::new(tr!("Definido en {f}", "Defined in {f}")).small().color(c().muted));
+    }
 }
 
 fn components_list(ui: &mut egui::Ui, st: &SchemaState, acts: &mut Vec<Act>) {
@@ -169,67 +194,73 @@ fn components_list(ui: &mut egui::Ui, st: &SchemaState, acts: &mut Vec<Act>) {
     }
     ui.separator();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        let s = &st.schema;
-        let mut section = |ui: &mut egui::Ui, title: &str, comp: Component, names: Vec<String>, color: Color32, sym: &str| {
-            if names.is_empty() {
-                return;
-            }
-            egui::CollapsingHeader::new(RichText::new(format!("{title} ({})", names.len())).strong())
-                .id_salt(title)
-                .default_open(true)
-                .show(ui, |ui| {
-                    for (i, name) in names.iter().enumerate() {
-                        let selected = st.showing == Some((comp, i));
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            ui.label(RichText::new(sym).monospace().size(11.0).color(color));
-                            if ui.selectable_label(selected, name.as_str()).clicked() {
-                                acts.push(Act::Show(comp, i));
+        let s = &st.full;
+        let several = st.parts.len() > 1;
+        for (pi, part) in st.parts.iter().enumerate() {
+            let mut sections = |ui: &mut egui::Ui| {
+                let mut section = |ui: &mut egui::Ui, title: &str, comp: Component, color: Color32, sym: &str| {
+                    let range = part.range(comp);
+                    if range.is_empty() {
+                        return;
+                    }
+                    egui::CollapsingHeader::new(RichText::new(format!("{title} ({})", range.len())).strong())
+                        .id_salt((title, pi))
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for i in range {
+                                let name = comp.key(s, i).map(|k| k.0).unwrap_or_default();
+                                let selected = st.showing == Some((comp, i));
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    ui.label(RichText::new(sym).monospace().size(11.0).color(color));
+                                    if ui.selectable_label(selected, name.as_str()).clicked() {
+                                        acts.push(Act::Show(comp, i));
+                                    }
+                                });
                             }
                         });
-                    }
-                });
-        };
-        section(ui, l("Elementos", "Elements"), Component::Element, s.elements.iter().map(|e| e.name.clone()).collect(), c().syn_element, "‹›");
-        section(
-            ui,
-            l("Tipos complejos", "Complex types"),
-            Component::ComplexType,
-            s.complex_types.iter().map(|t| t.name.clone().unwrap_or_default()).collect(),
-            c().dia_type_stroke,
-            "CT",
-        );
-        section(
-            ui,
-            l("Tipos simples", "Simple types"),
-            Component::SimpleType,
-            s.simple_types.iter().map(|t| t.name.clone().unwrap_or_default()).collect(),
-            c().syn_value,
-            "ST",
-        );
-        section(ui, l("Grupos", "Groups"), Component::Group, s.groups.iter().map(|g| g.name.clone()).collect(), c().dia_compositor_stroke, "G");
-        section(
-            ui,
-            l("Grupos de atributos", "Attribute groups"),
-            Component::AttributeGroup,
-            s.attribute_groups.iter().map(|g| g.name.clone()).collect(),
-            c().syn_attr,
-            "=",
-        );
-        if !s.includes.is_empty() {
-            ui.separator();
-            ui.label(RichText::new(l("Esquemas incluidos o importados:", "Included or imported schemas:")).small().color(c().muted));
-            for i in &s.includes {
-                let kind = match i.kind {
-                    xmlhawk_core::xsd::IncludeKind::Import => l("importa", "imports"),
-                    _ => l("incluye", "includes"),
                 };
-                let what = i.location.clone().or_else(|| i.namespace.clone()).unwrap_or_default();
-                ui.label(RichText::new(format!("• {kind} {what}")).small().color(c().muted));
+                section(ui, l("Elementos", "Elements"), Component::Element, c().syn_element, "‹›");
+                section(ui, l("Tipos complejos", "Complex types"), Component::ComplexType, c().dia_type_stroke, "CT");
+                section(ui, l("Tipos simples", "Simple types"), Component::SimpleType, c().syn_value, "ST");
+                section(ui, l("Grupos", "Groups"), Component::Group, c().dia_compositor_stroke, "G");
+                section(ui, l("Grupos de atributos", "Attribute groups"), Component::AttributeGroup, c().syn_attr, "=");
+            };
+            if !several {
+                sections(ui);
+                continue;
             }
-            ui.label(
-                RichText::new(l("(se usan al validar con F8; todavía no se dibujan en el diagrama)", "(used when validating with F8; not drawn in the diagram yet)")).small().italics().color(c().muted),
-            );
+            // Con inclusiones: un apartado por archivo.
+            let title = RichText::new(format!("{}  ·  {}", part.label, part_kind_label(part.kind))).strong();
+            let resp = egui::CollapsingHeader::new(title).id_salt(("archivo", pi)).default_open(true).show(ui, |ui| {
+                if pi > 0 && part.target_ns != st.schema.target_ns {
+                    let ns = part.target_ns.clone().unwrap_or_else(|| l("(sin espacio de nombres)", "(no namespace)").into());
+                    ui.label(RichText::new(tr!("Espacio de nombres: {ns}", "Namespace: {ns}")).small().color(c().muted));
+                }
+                sections(ui);
+            });
+            if let (Some(src), true) = (&part.source, pi > 0) {
+                resp.header_response.on_hover_text(match src {
+                    crate::validation::Source::File(p) => p.display().to_string(),
+                    crate::validation::Source::Sample(n) => n.clone(),
+                });
+            }
+        }
+        if !st.include_warnings.is_empty() {
+            ui.separator();
+            for w in &st.include_warnings {
+                ui.label(RichText::new(format!("⚠ {w}")).small().color(c().warn));
+            }
+        }
+        if !st.schema.includes.is_empty() {
+            ui.add_space(6.0);
+            if ui
+                .small_button(l("Volver a cargar los esquemas incluidos", "Reload included schemas"))
+                .on_hover_text(l("Lee otra vez los archivos incluidos o importados", "Read the included or imported files again"))
+                .clicked()
+            {
+                acts.push(Act::Reload);
+            }
         }
     });
 }
@@ -237,24 +268,30 @@ fn components_list(ui: &mut egui::Ui, st: &SchemaState, acts: &mut Vec<Act>) {
 fn toolbar(ui: &mut egui::Ui, st: &mut SchemaState, acts: &mut Vec<Act>) {
     ui.horizontal(|ui| {
         let title = match st.showing {
-            Some((Component::Element, i)) => st.schema.elements.get(i).map(|e| tr!("Elemento «{}»", "Element “{}”", e.name)),
+            Some((Component::Element, i)) => st.full.elements.get(i).map(|e| tr!("Elemento «{}»", "Element “{}”", e.name)),
             Some((Component::ComplexType, i)) => st
-                .schema
+                .full
                 .complex_types
                 .get(i)
                 .map(|t| tr!("Tipo complejo «{}»", "Complex type “{}”", t.name.clone().unwrap_or_default())),
-            Some((Component::Group, i)) => st.schema.groups.get(i).map(|g| tr!("Grupo «{}»", "Group “{}”", g.name)),
+            Some((Component::Group, i)) => st.full.groups.get(i).map(|g| tr!("Grupo «{}»", "Group “{}”", g.name)),
             Some((Component::SimpleType, i)) => st
-                .schema
+                .full
                 .simple_types
                 .get(i)
                 .map(|t| tr!("Tipo simple «{}»", "Simple type “{}”", t.name.clone().unwrap_or_default())),
             Some((Component::AttributeGroup, i)) => {
-                st.schema.attribute_groups.get(i).map(|g| tr!("Grupo de atributos «{}»", "Attribute group “{}”", g.name))
+                st.full.attribute_groups.get(i).map(|g| tr!("Grupo de atributos «{}»", "Attribute group “{}”", g.name))
             }
             None => None,
         };
         ui.label(RichText::new(title.unwrap_or_else(|| l("Elige un componente", "Choose a component").into())).strong().size(15.0));
+        let src = st.showing.and_then(|(c, i)| c.key(&st.full, i)).map(|k| k.1).unwrap_or(0);
+        if src != 0 {
+            if let Some(f) = st.part_label(src) {
+                ui.label(RichText::new(tr!("· {f}", "· {f}")).color(c().muted));
+            }
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .add(crate::theme::primary_button(with_icon(icon::FILE_CODE, l("Generar XML de ejemplo", "Generate sample XML"))))
@@ -328,7 +365,7 @@ pub fn simple_type_details(ui: &mut egui::Ui, t: &SimpleType) {
     }
 }
 
-fn simple_type_card(ui: &mut egui::Ui, t: &SimpleType, acts: &mut Vec<Act>) {
+fn simple_type_card(ui: &mut egui::Ui, t: &SimpleType, from: Option<&str>, acts: &mut Vec<Act>) {
     ui.add_space(6.0);
     if let Some(d) = &t.doc {
         ui.label(RichText::new(d).italics().color(c().muted));
@@ -336,8 +373,9 @@ fn simple_type_card(ui: &mut egui::Ui, t: &SimpleType, acts: &mut Vec<Act>) {
     }
     simple_type_details(ui, t);
     ui.add_space(6.0);
+    defined_in(ui, from);
     if ui.link(l("Ir a la definición", "Go to definition")).clicked() {
-        acts.push(Act::Jump(t.node));
+        acts.push(Act::Jump(t.src, t.node));
     }
 }
 
@@ -392,6 +430,8 @@ struct Lay {
 struct Painter<'a> {
     ui: &'a egui::Ui,
     schema: &'a Schema,
+    /// Nombre de cada archivo, por `src`.
+    files: Vec<&'a str>,
     z: f32,
     show_types: bool,
     show_docs: bool,
@@ -680,10 +720,13 @@ impl Painter<'_> {
             acts.push(Act::Toggle(path.clone()));
         }
         let source = match &node.kind {
-            DKind::Element { decl } => Some(self.schema.resolve_element(decl).node),
-            DKind::ComplexType { ty } => Some(ty.node),
-            DKind::Group { group } => Some(group.node),
-            DKind::GroupRef { reference, .. } => self.schema.find_group(&reference.local).map(|g| g.node),
+            DKind::Element { decl } => {
+                let d = self.schema.resolve_element(decl);
+                Some((d.src, d.node))
+            }
+            DKind::ComplexType { ty } => Some((ty.src, ty.node)),
+            DKind::Group { group } => Some((group.src, group.node)),
+            DKind::GroupRef { reference, .. } => self.schema.group_by_ref(reference).map(|g| (g.src, g.node)),
             _ => None,
         };
         let type_target = match &node.kind {
@@ -709,12 +752,20 @@ impl Painter<'_> {
                 }),
             _ => None,
         };
-        let hover = node.name();
+        let mut hover = node.name();
+        let other_file = source.filter(|(src, _)| *src != 0).and_then(|(src, _)| self.files.get(src as usize).copied());
+        if let Some(f) = other_file {
+            hover.push_str(&tr!("\nDefinido en {f}", "\nDefined in {f}"));
+        }
         let resp = resp.on_hover_text(hover);
         resp.context_menu(|ui| {
-            if let Some(n) = source {
-                if ui.button(l("Ir a la definición en el texto", "Go to definition in the text")).clicked() {
-                    acts.push(Act::Jump(n));
+            if let Some((src, n)) = source {
+                let label = match other_file {
+                    Some(f) => tr!("Ir a la definición en {f}", "Go to definition in {f}"),
+                    None => l("Ir a la definición en el texto", "Go to definition in the text").to_string(),
+                };
+                if ui.button(label).clicked() {
+                    acts.push(Act::Jump(src, n));
                     ui.close();
                 }
             }
@@ -776,7 +827,8 @@ fn canvas(ui: &mut egui::Ui, st: &mut SchemaState, tab_id: u64, acts: &mut Vec<A
             st.zoom = (st.zoom * zoom).clamp(0.3, 3.0);
         }
     }
-    let painter = Painter { ui, schema: &st.schema, z: st.zoom, show_types: st.show_types, show_docs: st.show_docs };
+    let files: Vec<&str> = st.parts.iter().map(|p| p.label.as_str()).collect();
+    let painter = Painter { ui, schema: &st.full, files: files.clone(), z: st.zoom, show_types: st.show_types, show_docs: st.show_docs };
     let lay = painter.layout(root);
     let margin = 24.0;
     egui::ScrollArea::both()
@@ -798,7 +850,7 @@ fn canvas(ui: &mut egui::Ui, st: &mut SchemaState, tab_id: u64, acts: &mut Vec<A
                 }
                 x += step;
             }
-            let painter = Painter { ui, schema: &st.schema, z: st.zoom, show_types: st.show_types, show_docs: st.show_docs };
+            let painter = Painter { ui, schema: &st.full, files, z: st.zoom, show_types: st.show_types, show_docs: st.show_docs };
             let origin = rect.min + vec2(margin, margin);
             let mut path = Vec::new();
             painter.paint(ui, root, &lay, origin, &mut path, st.selected.as_ref(), acts);
@@ -806,13 +858,13 @@ fn canvas(ui: &mut egui::Ui, st: &mut SchemaState, tab_id: u64, acts: &mut Vec<A
 }
 
 /// Detalles de la caja seleccionada, para el panel de información.
-pub fn selected_info(ui: &mut egui::Ui, st: &SchemaState) -> Option<NodeId> {
+pub fn selected_info(ui: &mut egui::Ui, st: &SchemaState) -> Option<(u16, NodeId)> {
     let (Some(root), Some(path)) = (st.root.as_ref(), st.selected.as_ref()) else {
         ui.label(RichText::new(l("Selecciona una caja del diagrama.", "Select a box in the diagram.")).color(c().muted));
         return None;
     };
     let node = node_at(root, path)?;
-    let s = &st.schema;
+    let s = &st.full;
     let mut jump = None;
     let kv = |ui: &mut egui::Ui, k: &str, v: String| {
         ui.label(RichText::new(k).color(c().muted));
@@ -856,8 +908,9 @@ pub fn selected_info(ui: &mut egui::Ui, st: &SchemaState) -> Option<NodeId> {
                 attributes_table(ui, &attrs);
             }
             ui.add_space(4.0);
+            defined_in(ui, st.part_label(d.src).filter(|_| d.src != 0));
             if ui.link(l("Ir a la definición", "Go to definition")).clicked() {
-                jump = Some(d.node);
+                jump = Some((d.src, d.node));
             }
         }
         DKind::ComplexType { ty } => {
@@ -872,8 +925,9 @@ pub fn selected_info(ui: &mut egui::Ui, st: &SchemaState) -> Option<NodeId> {
                 ui.label(RichText::new(doc).italics());
             }
             attributes_table(ui, &s.attributes_of(node));
+            defined_in(ui, st.part_label(ty.src).filter(|_| ty.src != 0));
             if ui.link(l("Ir a la definición", "Go to definition")).clicked() {
-                jump = Some(ty.node);
+                jump = Some((ty.src, ty.node));
             }
         }
         DKind::Compositor { kind, occurs } => {

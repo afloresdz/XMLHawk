@@ -78,6 +78,8 @@ pub struct ElementDecl {
     /// Espacio de nombres del elemento en los documentos (según `form`).
     pub ns: Option<String>,
     pub substitution_group: Option<Ref>,
+    /// Archivo del que viene (0: el esquema principal; ver [`Schema::from_document_src`]).
+    pub src: u16,
     pub node: NodeId,
 }
 
@@ -108,6 +110,8 @@ pub struct ComplexType {
     /// Facetas de `simpleContent/restriction`.
     pub simple_restriction: Option<Box<SimpleType>>,
     pub ns: Option<String>,
+    /// Archivo del que viene (0: el esquema principal; ver [`Schema::from_document_src`]).
+    pub src: u16,
     pub node: NodeId,
 }
 
@@ -192,6 +196,8 @@ pub struct AttributeDecl {
     pub doc: Option<String>,
     /// Espacio de nombres del atributo en los documentos (según `form`).
     pub ns: Option<String>,
+    /// Archivo del que viene (0: el esquema principal; ver [`Schema::from_document_src`]).
+    pub src: u16,
     pub node: NodeId,
 }
 
@@ -223,6 +229,8 @@ pub struct SimpleType {
     pub inline: Vec<SimpleType>,
     pub doc: Option<String>,
     pub ns: Option<String>,
+    /// Archivo del que viene (0: el esquema principal; ver [`Schema::from_document_src`]).
+    pub src: u16,
     pub node: NodeId,
 }
 
@@ -232,6 +240,8 @@ pub struct Group {
     pub content: Option<Particle>,
     pub doc: Option<String>,
     pub ns: Option<String>,
+    /// Archivo del que viene (0: el esquema principal; ver [`Schema::from_document_src`]).
+    pub src: u16,
     pub node: NodeId,
 }
 
@@ -241,6 +251,8 @@ pub struct AttributeGroup {
     pub attributes: Vec<AttrUse>,
     pub doc: Option<String>,
     pub ns: Option<String>,
+    /// Archivo del que viene (0: el esquema principal; ver [`Schema::from_document_src`]).
+    pub src: u16,
     pub node: NodeId,
 }
 
@@ -288,6 +300,7 @@ pub fn is_schema(doc: &Document) -> bool {
 
 struct Ctx<'a> {
     doc: &'a Document,
+    src: u16,
     target_ns: Option<String>,
     elem_qualified: bool,
     attr_qualified: bool,
@@ -404,6 +417,7 @@ impl<'a> Ctx<'a> {
             global,
             ns,
             substitution_group: self.ref_attr(id, "substitutionGroup"),
+            src: self.src,
             node: id,
         }
     }
@@ -502,6 +516,7 @@ impl<'a> Ctx<'a> {
             fixed: self.attr(id, "fixed").map(str::to_string),
             doc: self.documentation(id),
             ns,
+            src: self.src,
             node: id,
         }
     }
@@ -513,6 +528,7 @@ impl<'a> Ctx<'a> {
             is_abstract: self.attr(id, "abstract") == Some("true"),
             doc: self.documentation(id),
             ns: self.target_ns.clone(),
+            src: self.src,
             node: id,
             ..Default::default()
         };
@@ -564,6 +580,7 @@ impl<'a> Ctx<'a> {
             inline: Vec::new(),
             doc: self.documentation(id),
             ns: self.target_ns.clone(),
+            src: self.src,
             node: id,
         };
         for (c, name) in self.xs_children(id) {
@@ -619,11 +636,17 @@ impl Schema {
     /// Como [`Schema::from_document`], pero si el esquema no declara
     /// `targetNamespace` adopta `chameleon_ns` (inclusión «camaleón»).
     pub fn from_document_with(doc: &Document, chameleon_ns: Option<String>) -> Option<Schema> {
+        Self::from_document_src(doc, chameleon_ns, 0)
+    }
+
+    /// Como [`Schema::from_document_with`], marcando cada componente con `src`
+    /// para saber de qué archivo viene cuando se combinan varios esquemas.
+    pub fn from_document_src(doc: &Document, chameleon_ns: Option<String>, src: u16) -> Option<Schema> {
         if !is_schema(doc) {
             return None;
         }
         let root = doc.root_element()?;
-        let mut cx = Ctx { doc, target_ns: None, elem_qualified: false, attr_qualified: false };
+        let mut cx = Ctx { doc, src, target_ns: None, elem_qualified: false, attr_qualified: false };
         let target_ns = cx
             .attr(root, "targetNamespace")
             .map(str::to_string)
@@ -646,6 +669,7 @@ impl Schema {
                         .find_map(|(d, dn)| if dn == "annotation" { None } else { cx.particle(d, dn) }),
                     doc: cx.documentation(c),
                     ns: cx.target_ns.clone(),
+                    src: cx.src,
                     node: c,
                 }),
                 "attributeGroup" => s.attribute_groups.push(AttributeGroup {
@@ -653,6 +677,7 @@ impl Schema {
                     attributes: cx.attr_uses(c),
                     doc: cx.documentation(c),
                     ns: cx.target_ns.clone(),
+                    src: cx.src,
                     node: c,
                 }),
                 "attribute" => s.attributes.push(cx.attribute(c)),
@@ -1086,5 +1111,18 @@ mod tests {
         let mut cat = choice.children.as_ref().unwrap()[1].clone();
         s.expand(&mut cat);
         assert!(cat.recursive);
+    }
+
+    #[test]
+    fn components_remember_their_file() {
+        let doc = Document::parse(XSD).unwrap();
+        let s = Schema::from_document_src(&doc, None, 3).unwrap();
+        assert!(s.elements.iter().all(|e| e.src == 3));
+        assert!(s.complex_types.iter().all(|t| t.src == 3));
+        // También las declaraciones locales y los tipos en línea.
+        let cat = s.complex_type_of(&s.elements[0]).unwrap();
+        assert_eq!(cat.src, 3);
+        assert!(s.effective_attributes(cat, 0).iter().all(|a| a.src == 3));
+        assert_eq!(Schema::from_document(&doc).unwrap().elements[0].src, 0);
     }
 }

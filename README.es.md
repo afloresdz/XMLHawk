@@ -189,6 +189,11 @@ Windows.
   (`0..∞`), opcionales con borde discontinuo, repetibles con caja apilada,
   atributos, documentación y herencia por extensión.
 - Despliegue a demanda (con detección de recursión), *Expandir todo* y zoom.
+- También se cargan los esquemas de `xs:include` y `xs:import` (y de
+  `xs:redefine` y `xs:override`): sus componentes aparecen agrupados por
+  archivo, el diagrama sigue las referencias hasta ellos e *Ir a la definición*
+  abre el archivo donde está cada componente. Si falta un archivo se avisa y se
+  carga el resto.
 
 </details>
 
@@ -204,7 +209,7 @@ Windows.
   listas y uniones, `xsi:type`, `xsi:nil`, valores fijos e `ID`/`IDREF`.
 - Los mensajes dicen qué se esperaba en cada punto.
 - En un XSD, F8 comprueba que todas sus referencias (tipos, grupos, elementos)
-  se resuelven.
+  se resuelven, también las definidas en los esquemas que incluye o importa.
 
 </details>
 
@@ -275,7 +280,7 @@ Windows.
 - [x] XPath 3.1
 - [x] Generar XML de ejemplo a partir de un XSD
 - [x] Generar un esquema XSD a partir de un documento XML
-- [ ] Mostrar en el diagrama los componentes de `xs:include` / `xs:import`
+- [x] Componentes de `xs:include` / `xs:import` en la vista de esquema
 - [ ] Restricciones de identidad (`key`, `keyref`, `unique`) y esquemas remotos (`http://`)
 - [ ] XSLT y XQuery
 - [ ] Buscar y reemplazar, comparar documentos
