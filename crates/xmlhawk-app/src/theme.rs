@@ -270,6 +270,29 @@ pub fn with_icon(icon: &str, label: &str) -> String {
     if label.is_empty() { icon.to_string() } else { format!("{icon}  {label}") }
 }
 
+/// Botón para mostrar u ocultar un panel lateral: un rectángulo con su franja
+/// izquierda (rellena si el panel está a la vista). Se dibuja a mano porque el
+/// subconjunto de iconos no trae ese símbolo.
+pub fn panel_toggle(ui: &mut egui::Ui, open: bool, tip: &str) -> egui::Response {
+    let size = egui::vec2(28.0, 24.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let visuals = ui.style().interact_selectable(&resp, open);
+    if resp.hovered() || open {
+        ui.painter().rect_filled(rect, 4.0, visuals.weak_bg_fill);
+    }
+    let color = if open { c().accent } else { visuals.fg_stroke.color };
+    let glyph = egui::Rect::from_center_size(rect.center(), egui::vec2(15.0, 12.0));
+    let stroke = egui::Stroke::new(1.3, color);
+    ui.painter().rect_stroke(glyph, 2.0, stroke, egui::StrokeKind::Inside);
+    let split = glyph.left() + 5.0;
+    ui.painter().line_segment([egui::pos2(split, glyph.top()), egui::pos2(split, glyph.bottom())], stroke);
+    if open {
+        let bar = egui::Rect::from_min_max(glyph.min + egui::vec2(1.5, 1.5), egui::pos2(split, glyph.bottom() - 1.5));
+        ui.painter().rect_filled(bar, 1.0, color);
+    }
+    resp.on_hover_text(tip)
+}
+
 /// Botón de acción principal: menta con texto grafito.
 pub fn primary_button(label: impl Into<String>) -> egui::Button<'static> {
     egui::Button::new(RichText::new(label.into()).color(GRAPHITE).font(semibold(13.5))).fill(MINT)

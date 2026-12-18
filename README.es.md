@@ -162,6 +162,8 @@ Windows.
 | Formatear con sangría | Ctrl+Mayús+F |
 | Autocompletar (vista de texto) | Ctrl+Espacio |
 | Zoom del diagrama | Ctrl + rueda del ratón |
+| Moverse por el diagrama | Arrastrar el fondo, o arrastrar con el botón central |
+| Mostrar u ocultar el panel de estructura | Ctrl+B |
 
 ## Funciones
 
@@ -190,6 +192,13 @@ Windows.
   (`0..∞`), opcionales con borde discontinuo, repetibles con caja apilada,
   atributos, documentación y herencia por extensión.
 - Despliegue a demanda (con detección de recursión), *Expandir todo* y zoom.
+- Para moverte por el diagrama, arrastra el fondo (o arrastra con el botón
+  central en cualquier sitio). Oculta el panel de estructura (**Ctrl+B**) y la
+  lista de componentes (el botón sobre el diagrama) para que ocupe toda la
+  ventana.
+- Las anotaciones de elementos, tipos y atributos aparecen bajo cada caja, con
+  sus saltos de línea (por ejemplo, una lista de códigos); al pasar el ratón por
+  una caja se ve el texto completo.
 - También se cargan los esquemas de `xs:include` y `xs:import` (y de
   `xs:redefine` y `xs:override`): sus componentes aparecen agrupados por
   archivo, el diagrama sigue las referencias hasta ellos e *Ir a la definición*

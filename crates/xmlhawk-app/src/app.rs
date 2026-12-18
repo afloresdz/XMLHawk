@@ -60,11 +60,13 @@ struct Settings {
     lang: Option<Lang>,
     /// Descargar los esquemas `http://` y `https://` que piden los documentos.
     remote_schemas: bool,
+    /// Lista de componentes en la vista de esquema.
+    show_components: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { recent: Vec::new(), show_left: true, show_bottom: true, show_helpers: true, dark: true, lang: None, remote_schemas: true }
+        Settings { recent: Vec::new(), show_left: true, show_bottom: true, show_helpers: true, dark: true, lang: None, remote_schemas: true, show_components: true }
     }
 }
 
@@ -1000,6 +1002,9 @@ impl XmlHawkApp {
         if pressed(sc(CTRL, Key::O)) {
             self.open_dialog();
         }
+        if pressed(sc(CTRL, Key::B)) {
+            self.settings.show_left = !self.settings.show_left;
+        }
         if pressed(sc(ctrl_shift(), Key::S)) {
             self.save_active(true);
         }
@@ -1133,7 +1138,8 @@ impl XmlHawkApp {
                     }
                 }
                 ui.separator();
-                ui.checkbox(&mut self.settings.show_left, l("Panel de estructura e información", "Outline and info panel"));
+                ui.checkbox(&mut self.settings.show_left, l("Panel de estructura e información (Ctrl+B)", "Outline and info panel (Ctrl+B)"));
+                ui.checkbox(&mut self.settings.show_components, l("Lista de componentes del esquema", "Schema component list"));
                 ui.checkbox(&mut self.settings.show_bottom, l("Panel de mensajes y XPath", "Messages and XPath panel"));
                 ui.checkbox(&mut self.settings.show_helpers, l("Ayudantes de entrada", "Entry helpers"));
                 ui.separator();
@@ -1272,6 +1278,10 @@ impl XmlHawkApp {
                     self.settings.dark = !self.settings.dark;
                     theme::set_dark(ui.ctx(), self.settings.dark);
                 }
+                let tip = l("Mostrar u ocultar el panel de estructura e información (Ctrl+B)", "Show or hide the outline and info panel (Ctrl+B)");
+                if theme::panel_toggle(ui, self.settings.show_left, tip).clicked() {
+                    self.settings.show_left = !self.settings.show_left;
+                }
             });
         });
     }
@@ -1397,7 +1407,7 @@ impl XmlHawkApp {
                 self.apply_grid_actions(ui.ctx(), actions);
             }
             View::Schema => {
-                let jump = schema_view::show(ui, &mut self.tabs[active]);
+                let jump = schema_view::show(ui, &mut self.tabs[active], &mut self.settings.show_components);
                 let wants_generate =
                     self.tabs[active].schema.as_mut().map(|s| std::mem::take(&mut s.generate_requested)).unwrap_or(false);
                 if wants_generate {

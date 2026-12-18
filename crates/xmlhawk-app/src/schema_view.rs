@@ -91,7 +91,9 @@ enum Act {
 
 /// Dibuja la vista. Devuelve la definición a la que saltar, si se pidió:
 /// el archivo (`src`, 0 para el propio documento) y el nodo.
-pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Option<(u16, NodeId)> {
+/// `show_components` muestra u oculta la lista de componentes (para dar más
+/// sitio al diagrama).
+pub fn show(ui: &mut egui::Ui, tab: &mut DocTab, show_components: &mut bool) -> Option<(u16, NodeId)> {
     let tab_id = tab.id;
     let Some(st) = tab.schema.as_mut() else {
         ui.label(l("Este documento no es un esquema XSD.", "This document is not an XSD schema."));
@@ -99,16 +101,18 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab) -> Option<(u16, NodeId)> {
     };
     let mut acts: Vec<Act> = Vec::new();
 
-    egui::Panel::left(("componentes", tab_id))
-        .resizable(true)
-        .default_size(230.0)
-        .min_size(160.0)
-        .show(ui, |ui| {
-            components_list(ui, st, &mut acts);
-        });
+    if *show_components {
+        egui::Panel::left(("componentes", tab_id))
+            .resizable(true)
+            .default_size(230.0)
+            .min_size(160.0)
+            .show(ui, |ui| {
+                components_list(ui, st, &mut acts);
+            });
+    }
 
     egui::CentralPanel::default().show(ui, |ui| {
-        toolbar(ui, st, &mut acts);
+        toolbar(ui, st, show_components, &mut acts);
         ui.separator();
         match st.showing {
             Some((Component::SimpleType, i)) => {
@@ -276,7 +280,7 @@ fn components_list(ui: &mut egui::Ui, st: &SchemaState, acts: &mut Vec<Act>) {
     });
 }
 
-fn toolbar(ui: &mut egui::Ui, st: &mut SchemaState, acts: &mut Vec<Act>) {
+fn toolbar(ui: &mut egui::Ui, st: &mut SchemaState, show_components: &mut bool, acts: &mut Vec<Act>) {
     ui.horizontal(|ui| {
         let title = match st.showing {
             Some((Component::Element, i)) => st.full.elements.get(i).map(|e| tr!("Elemento «{}»", "Element “{}”", e.name)),
@@ -315,6 +319,10 @@ fn toolbar(ui: &mut egui::Ui, st: &mut SchemaState, acts: &mut Vec<Act>) {
     });
     // Segunda fila: opciones de la vista y zoom.
     ui.horizontal(|ui| {
+        let tip = l("Mostrar u ocultar la lista de componentes", "Show or hide the component list");
+        if crate::theme::panel_toggle(ui, *show_components, tip).clicked() {
+            *show_components = !*show_components;
+        }
         if st.root.is_some() && ui.button(l("Expandir todo", "Expand all")).clicked() {
             acts.push(Act::ExpandAll(Vec::new()));
         }
@@ -329,6 +337,9 @@ fn toolbar(ui: &mut egui::Ui, st: &mut SchemaState, acts: &mut Vec<Act>) {
             }
             if ui.button(icon::ZOOM_OUT).on_hover_text(l("Alejar (Ctrl + rueda)", "Zoom out (Ctrl + wheel)")).clicked() {
                 st.zoom = (st.zoom / 1.15).max(0.3);
+            }
+            if st.root.is_some() {
+                ui.label(RichText::new(l("Arrastra el fondo para moverte", "Drag the background to move around")).small().color(c().muted));
             }
         });
     });
@@ -892,7 +903,15 @@ fn canvas(ui: &mut egui::Ui, st: &mut SchemaState, tab_id: u64, acts: &mut Vec<A
         .show(ui, |ui| {
             let size = lay.subtree + vec2(margin * 2.0, margin * 2.0);
             let avail = ui.available_size();
-            let (rect, _) = ui.allocate_exact_size(size.max(avail), Sense::hover());
+            // El fondo se arrastra para moverse por el diagrama (como con una mano):
+            // con el botón izquierdo sobre el fondo, o con la rueda pulsada en cualquier sitio.
+            let (rect, bg) = ui.allocate_exact_size(size.max(avail), Sense::drag());
+            if bg.dragged() {
+                ui.scroll_with_delta(bg.drag_delta());
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else if bg.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
             // Fondo punteado
             let clip = ui.clip_rect().intersect(rect);
             let step = 20.0;
