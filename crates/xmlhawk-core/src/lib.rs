@@ -16,6 +16,7 @@ pub mod edit;
 pub mod format;
 pub mod generate;
 pub mod i18n;
+pub mod identity;
 pub mod infer;
 pub mod validate;
 pub mod xpath;

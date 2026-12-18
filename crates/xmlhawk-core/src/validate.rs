@@ -112,6 +112,8 @@ struct V<'a> {
     reported: HashSet<String>,
     /// Miembros de cada grupo de sustitución (cabeza → elementos globales).
     subst: Rc<SubstMap<'a>>,
+    /// Elementos que declaran restricciones de identidad, en orden del documento.
+    identity: Vec<(NodeId, Vec<crate::identity::IdentityConstraint>)>,
 }
 
 pub(crate) type SubstMap<'a> = HashMap<(Option<String>, String), Vec<&'a ElementDecl>>;
@@ -152,6 +154,7 @@ impl<'a> V<'a> {
             idrefs: Vec::new(),
             reported: HashSet::new(),
             subst: Rc::new(subst),
+            identity: Vec::new(),
         }
     }
 
@@ -162,6 +165,10 @@ impl<'a> V<'a> {
     }
 
     fn finish(mut self) -> Vec<Issue> {
+        let scopes = std::mem::take(&mut self.identity);
+        for p in crate::identity::check(self.doc, &scopes) {
+            self.issue(p.node, p.attr, p.message);
+        }
         let refs = std::mem::take(&mut self.idrefs);
         for (r, node, attr) in refs {
             if !self.ids.contains_key(&r) {
@@ -288,6 +295,10 @@ impl<'a> V<'a> {
             return;
         }
         let name = self.name_of(el);
+        let constraints = &self.schema.resolve_element(decl).constraints;
+        if !constraints.is_empty() {
+            self.identity.push((el, constraints.clone()));
+        }
         if decl.is_abstract {
             self.issue(el, None, tr!("«{name}» está declarado como abstracto: usa uno de los elementos que lo sustituyen", "“{name}” is declared abstract: use one of the elements that substitute it"));
         }
@@ -1577,6 +1588,22 @@ pub fn check_schema(main: &Schema, all: &Schema) -> Vec<SchemaIssue> {
             Some(TypeDef::Simple(s)) => simple(s, push, check_type),
             None => {}
         }
+        for c in &e.constraints {
+            if let Some(err) = &c.error {
+                push(c.node, err.clone());
+            }
+            let Some((ns, name)) = &c.refer else { continue };
+            match all.identity_constraint(ns.as_deref(), name) {
+                Some(k) if k.kind == crate::identity::ConstraintKind::KeyRef => {
+                    push(c.node, tr!("«{}» se refiere a «{name}», que es otra keyref: debe ser una key o unique", "“{}” refers to “{name}”, which is another keyref: it must be a key or unique", c.name));
+                }
+                Some(k) if k.fields.len() != c.fields.len() => {
+                    push(c.node, tr!("«{}» tiene {} campos y la clave «{name}» tiene {}", "“{}” has {} fields and the key “{name}” has {}", c.name, c.fields.len(), k.fields.len()));
+                }
+                Some(_) => {}
+                None => push(c.node, tr!("No se encuentra la clave «{name}» a la que se refiere «{}»", "The key “{name}” referred to by “{}” cannot be found", c.name)),
+            }
+        }
     }
     fn attrs(uses: &[AttrUse], owner: NodeId, all: &Schema, push: &mut dyn FnMut(NodeId, String), check_type: &CheckType<'_>) {
         for u in uses {
@@ -1827,5 +1854,49 @@ mod tests {
         assert!(all.contains("No se encuentra el grupo «G»"), "{all}");
         assert!(all.contains("No se encuentra el elemento global «zz»"), "{all}");
         assert!(all.contains("dos componentes globales (elemento) llamados «a»"), "{all}");
+    }
+
+    const LIBRARY: &str = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:t="urn:t" targetNamespace="urn:t" elementFormDefault="qualified">
+  <xs:element name="biblioteca">
+    <xs:complexType><xs:sequence>
+      <xs:element name="autor" maxOccurs="unbounded"><xs:complexType><xs:attribute name="id" type="xs:string"/></xs:complexType></xs:element>
+      <xs:element name="libro" maxOccurs="unbounded"><xs:complexType>
+        <xs:sequence><xs:element name="isbn" type="xs:string" minOccurs="0"/></xs:sequence>
+        <xs:attribute name="autor" type="xs:string" use="required"/>
+      </xs:complexType></xs:element>
+    </xs:sequence></xs:complexType>
+    <xs:key name="claveAutor"><xs:selector xpath="t:autor"/><xs:field xpath="@id"/></xs:key>
+    <xs:unique name="isbnUnico"><xs:selector xpath="t:libro"/><xs:field xpath="t:isbn"/></xs:unique>
+    <xs:keyref name="refAutor" refer="t:claveAutor"><xs:selector xpath="t:libro"/><xs:field xpath="@autor"/></xs:keyref>
+  </xs:element>
+</xs:schema>"#;
+
+    #[test]
+    fn identity_constraints() {
+        crate::i18n::set_lang(crate::i18n::Lang::Es);
+        let ok = r#"<biblioteca xmlns="urn:t"><autor id="a1"/><autor id=" a2 "/>
+            <libro autor="a1"><isbn>1</isbn></libro><libro autor="a2"/><libro autor="a2"/></biblioteca>"#;
+        assert!(run(LIBRARY, ok).is_empty(), "{:?}", run(LIBRARY, ok));
+        let bad = r#"<biblioteca xmlns="urn:t"><autor id="a1"/><autor id="a1"/><autor/>
+            <libro autor="a1"><isbn>1</isbn></libro><libro autor="a9"><isbn>1</isbn></libro></biblioteca>"#;
+        let issues = run(LIBRARY, bad);
+        assert_eq!(issues.len(), 4, "{issues:#?}");
+        assert!(issues.iter().any(|m| m.contains("Valor repetido «a1» para la clave «claveAutor»")), "{issues:#?}");
+        assert!(issues.iter().any(|m| m.contains("Falta el campo «@id» de la clave «claveAutor»")), "{issues:#?}");
+        assert!(issues.iter().any(|m| m.contains("Valor repetido «1» para la restricción única «isbnUnico»")), "{issues:#?}");
+        assert!(issues.iter().any(|m| m.contains("El valor «a9» de «refAutor» no corresponde a ninguna clave «claveAutor»")), "{issues:#?}");
+        // La marca va en el atributo de la clave.
+        let doc = Document::parse(bad).unwrap();
+        let schema = Schema::from_document(&Document::parse(LIBRARY).unwrap()).unwrap();
+        let dup = validate(&doc, &schema).into_iter().find(|i| i.message.contains("repetido «a1»")).unwrap();
+        assert_eq!(dup.attr, Some(0));
+        // Comprobación del propio esquema.
+        let s = Schema::from_document(&Document::parse(LIBRARY).unwrap()).unwrap();
+        assert!(check_schema(&s, &s).is_empty());
+        let broken = LIBRARY.replace("refer=\"t:claveAutor\"", "refer=\"t:otra\"").replace("xpath=\"@id\"", "xpath=\"x:id\"");
+        let s = Schema::from_document(&Document::parse(&broken).unwrap()).unwrap();
+        let msgs: Vec<String> = check_schema(&s, &s).into_iter().map(|i| i.message).collect();
+        assert!(msgs.iter().any(|m| m.contains("No se encuentra la clave «otra»")), "{msgs:#?}");
+        assert!(msgs.iter().any(|m| m.contains("el prefijo «x» no está declarado")), "{msgs:#?}");
     }
 }

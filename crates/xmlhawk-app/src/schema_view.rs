@@ -907,6 +907,34 @@ pub fn selected_info(ui: &mut egui::Ui, st: &SchemaState) -> Option<(u16, NodeId
                 ui.add_space(6.0);
                 attributes_table(ui, &attrs);
             }
+            if !d.constraints.is_empty() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(l("Restricciones de identidad", "Identity constraints")).strong());
+                for k in &d.constraints {
+                    let r = ui.label(RichText::new(k.summary()).monospace().size(12.0).color(c().syn_attr));
+                    let mut tip = match k.kind {
+                        xmlhawk_core::identity::ConstraintKind::Key => l(
+                            "Cada elemento seleccionado debe tener estos campos, y sus valores no se pueden repetir.",
+                            "Every selected element must have these fields, and their values cannot repeat.",
+                        )
+                        .to_string(),
+                        xmlhawk_core::identity::ConstraintKind::Unique => l(
+                            "Los valores de estos campos no se pueden repetir (si están presentes).",
+                            "The values of these fields cannot repeat (when present).",
+                        )
+                        .to_string(),
+                        xmlhawk_core::identity::ConstraintKind::KeyRef => {
+                            let target = k.refer.as_ref().map(|r| r.1.clone()).unwrap_or_default();
+                            tr!("Los valores deben existir en la clave «{target}».", "The values must exist in the key “{target}”.")
+                        }
+                    };
+                    if let Some(doc) = &k.doc {
+                        tip.push_str("\n\n");
+                        tip.push_str(doc);
+                    }
+                    r.on_hover_text(tip);
+                }
+            }
             ui.add_space(4.0);
             defined_in(ui, st.part_label(d.src).filter(|_| d.src != 0));
             if ui.link(l("Ir a la definición", "Go to definition")).clicked() {

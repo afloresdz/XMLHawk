@@ -201,6 +201,9 @@ no extra DLLs. Each release is built and started on Windows by
   required, prohibited and unexpected attributes, built-in simple types, facets
   (pattern, enumeration, lengths, ranges, digits), lists and unions, `xsi:type`,
   `xsi:nil`, fixed values and `ID`/`IDREF`.
+- Identity constraints: `xs:key`, `xs:unique` and `xs:keyref` (duplicate values,
+  missing key fields and references to keys that do not exist), with the error
+  marked on the field itself.
 - Messages say what was expected at each point.
 - In an XSD, F8 checks that all its references (types, groups, elements) resolve,
   including those defined in its included and imported schemas.
@@ -273,7 +276,8 @@ no extra DLLs. Each release is built and started on Windows by
 - [x] Sample XML generation from an XSD
 - [x] XSD schema generation from an XML document
 - [x] Components from `xs:include` / `xs:import` in the schema view
-- [ ] Identity constraints (`key`, `keyref`, `unique`) and remote schemas (`http://`)
+- [x] Identity constraints (`key`, `keyref`, `unique`)
+- [ ] Remote schemas (`http://`)
 - [ ] XSLT and XQuery
 - [ ] Find and replace, document comparison
 - [ ] Virtualized grid for very large files

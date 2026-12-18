@@ -207,6 +207,9 @@ Windows.
   sustitución), atributos obligatorios, prohibidos o inesperados, tipos simples
   predefinidos, facetas (patrón, enumeración, longitudes, rangos, dígitos),
   listas y uniones, `xsi:type`, `xsi:nil`, valores fijos e `ID`/`IDREF`.
+- Restricciones de identidad: `xs:key`, `xs:unique` y `xs:keyref` (valores
+  repetidos, campos de clave que faltan y referencias a claves que no existen),
+  con el error marcado en el propio campo.
 - Los mensajes dicen qué se esperaba en cada punto.
 - En un XSD, F8 comprueba que todas sus referencias (tipos, grupos, elementos)
   se resuelven, también las definidas en los esquemas que incluye o importa.
@@ -281,7 +284,8 @@ Windows.
 - [x] Generar XML de ejemplo a partir de un XSD
 - [x] Generar un esquema XSD a partir de un documento XML
 - [x] Componentes de `xs:include` / `xs:import` en la vista de esquema
-- [ ] Restricciones de identidad (`key`, `keyref`, `unique`) y esquemas remotos (`http://`)
+- [x] Restricciones de identidad (`key`, `keyref`, `unique`)
+- [ ] Esquemas remotos (`http://`)
 - [ ] XSLT y XQuery
 - [ ] Buscar y reemplazar, comparar documentos
 - [ ] Cuadrícula virtualizada para archivos muy grandes

@@ -5,6 +5,7 @@
 //! El árbol del diagrama ([`DNode`]) se expande bajo demanda para que los
 //! esquemas grandes o recursivos no exploten.
 
+use crate::identity::{parse_path, ConstraintKind, IdPath, IdentityConstraint};
 use crate::doc::{Document, NodeId};
 
 pub const XSD_NS: &str = "http://www.w3.org/2001/XMLSchema";
@@ -78,6 +79,8 @@ pub struct ElementDecl {
     /// Espacio de nombres del elemento en los documentos (según `form`).
     pub ns: Option<String>,
     pub substitution_group: Option<Ref>,
+    /// `xs:unique`, `xs:key` y `xs:keyref` declarados en el elemento.
+    pub constraints: Vec<IdentityConstraint>,
     /// Archivo del que viene (0: el esquema principal; ver [`Schema::from_document_src`]).
     pub src: u16,
     pub node: NodeId,
@@ -382,6 +385,61 @@ impl<'a> Ctx<'a> {
         s
     }
 
+    /// `xs:unique`, `xs:key` o `xs:keyref`, con sus prefijos ya resueltos.
+    fn identity_constraint(&self, id: NodeId, kind: &str) -> IdentityConstraint {
+        let kind = match kind {
+            "key" => ConstraintKind::Key,
+            "keyref" => ConstraintKind::KeyRef,
+            _ => ConstraintKind::Unique,
+        };
+        let mut error = None;
+        let mut parse = |c: NodeId, field: bool| -> (String, IdPath) {
+            let text = self.attr(c, "xpath").unwrap_or_default().to_string();
+            let scope = self.doc.in_scope_namespaces(c);
+            let resolve = |p: &str| scope.iter().find(|(px, _)| px.as_deref() == Some(p)).map(|(_, u)| u.clone());
+            match parse_path(&text, field, &resolve) {
+                Ok(p) => (text, p),
+                Err(e) => {
+                    error.get_or_insert(e);
+                    (text, IdPath::default())
+                }
+            }
+        };
+        let mut selector = (String::new(), IdPath::default());
+        let mut fields = Vec::new();
+        for (c, n) in self.xs_children(id) {
+            match n {
+                "selector" => selector = parse(c, false),
+                "field" => fields.push(parse(c, true)),
+                _ => {}
+            }
+        }
+        let name = self.attr(id, "name").unwrap_or_default().to_string();
+        if fields.is_empty() {
+            error.get_or_insert(crate::tr!("La restricción «{name}» no tiene ningún xs:field", "The constraint “{name}” has no xs:field"));
+        }
+        if selector.0.is_empty() {
+            error.get_or_insert(crate::tr!("La restricción «{name}» no tiene xs:selector", "The constraint “{name}” has no xs:selector"));
+        }
+        IdentityConstraint {
+            kind,
+            name,
+            ns: self.target_ns.clone(),
+            refer: self.attr(id, "refer").map(|r| {
+                let r = self.reference(id, r);
+                (r.ns, r.local)
+            }),
+            selector: selector.1,
+            selector_text: selector.0,
+            field_texts: fields.iter().map(|f| f.0.clone()).collect(),
+            fields: fields.into_iter().map(|f| f.1).collect(),
+            error,
+            doc: self.documentation(id),
+            src: self.src,
+            node: id,
+        }
+    }
+
     fn element(&self, id: NodeId) -> ElementDecl {
         let mut inline = None;
         for (c, name) in self.xs_children(id) {
@@ -417,6 +475,12 @@ impl<'a> Ctx<'a> {
             global,
             ns,
             substitution_group: self.ref_attr(id, "substitutionGroup"),
+            constraints: self
+                .xs_children(id)
+                .into_iter()
+                .filter(|(_, n)| matches!(*n, "unique" | "key" | "keyref"))
+                .map(|(c, n)| self.identity_constraint(c, n))
+                .collect(),
             src: self.src,
             node: id,
         }
@@ -706,6 +770,49 @@ impl Schema {
             }
         }
         Some(s)
+    }
+
+    /// Todas las restricciones de identidad declaradas en el esquema, en
+    /// elementos globales o locales.
+    pub fn identity_constraints(&self) -> Vec<&IdentityConstraint> {
+        fn particle<'a>(p: &'a Particle, out: &mut Vec<&'a IdentityConstraint>, depth: usize) {
+            if depth > 60 {
+                return;
+            }
+            match p {
+                Particle::Element(e) => element(e, out, depth + 1),
+                Particle::Compositor { items, .. } => items.iter().for_each(|i| particle(i, out, depth + 1)),
+                _ => {}
+            }
+        }
+        fn element<'a>(e: &'a ElementDecl, out: &mut Vec<&'a IdentityConstraint>, depth: usize) {
+            out.extend(e.constraints.iter());
+            if let Some(TypeDef::Complex(c)) = e.inline.as_deref() {
+                if let Some(p) = &c.content {
+                    particle(p, out, depth + 1);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for e in &self.elements {
+            element(e, &mut out, 0);
+        }
+        for c in &self.complex_types {
+            if let Some(p) = &c.content {
+                particle(p, &mut out, 0);
+            }
+        }
+        for g in &self.groups {
+            if let Some(p) = &g.content {
+                particle(p, &mut out, 0);
+            }
+        }
+        out
+    }
+
+    /// La `key` o `unique` con ese nombre (para resolver `keyref/@refer`).
+    pub fn identity_constraint(&self, ns: Option<&str>, name: &str) -> Option<&IdentityConstraint> {
+        self.identity_constraints().into_iter().find(|c| c.name == name && c.ns.as_deref() == ns)
     }
 
     /// Añade los componentes de otro esquema (incluido o importado).
