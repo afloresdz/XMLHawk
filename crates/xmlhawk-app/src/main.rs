@@ -23,7 +23,27 @@ fn icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/xmlhawk.png")).unwrap_or_default()
 }
 
+/// En Windows el programa no tiene consola: con `XMLHAWK_PROFILE` se engancha a
+/// la de la ventana desde la que se lanzó, para que se vean las medidas.
+#[cfg(windows)]
+fn attach_console() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    // SAFETY: llamada a la API de Windows sin punteros; si falla (no hay
+    // consola) no pasa nada.
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
 fn main() -> eframe::Result {
+    #[cfg(windows)]
+    if std::env::var_os("XMLHAWK_PROFILE").is_some() {
+        attach_console();
+    }
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     // XMLHAWK_RENDERER=glow fuerza OpenGL si el controlador gráfico da problemas.
     let forced = std::env::var("XMLHAWK_RENDERER").ok();

@@ -298,6 +298,45 @@ Windows.
 
 </details>
 
+## Rendimiento
+
+XMLHawk está afinado para ir fluido en equipos sin tarjeta gráfica, como las
+máquinas virtuales y los escritorios remotos, donde la CPU dibuja cada píxel:
+
+- Solo se maqueta lo que se ve: las filas de la cuadrícula y las líneas del
+  esquema que quedan fuera se saltan, y el editor de texto solo vuelve a
+  maquetar las líneas que cambian.
+- Los fondos no se pintan dos veces: los paneles no pintan sobre el de la
+  ventana y los bloques anidados de la cuadrícula no repiten el de su bloque.
+- Como mucho 60 fotogramas por segundo, y ninguno mientras no lo usas.
+- Los archivos grandes (más de 512 KB) se vuelven a analizar cuando dejas de
+  escribir, y el documento anterior se libera en segundo plano.
+
+Medido con renderizado por software (Mesa llvmpipe) sobre un catálogo de 5000
+entradas (1,6 MB), frente a la versión 0.4.1:
+
+| Tarea | 0.4.1 | Ahora |
+| --- | --- | --- |
+| Desplazar la cuadrícula de un catálogo de 500 entradas (CPU por fotograma) | 140 ms | 2 ms |
+| Escribir en la vista de texto | 150–700 ms por tecla, se perdían teclas | ~9 ms |
+| Abrir la vista de texto | ~750 ms | ~150 ms |
+| Ayudantes de entrada de un elemento con 5000 hijos | 7 s | 17 ms |
+| XPath `//libro[anio > 2018]/titulo` (primera consulta / siguientes) | 257 ms | 99 / 32 ms |
+| Validación con el XSD | 44 ms | 27 ms |
+| Arrastrar un diagrama de 360 cajas (CPU total) | 13,8 s | 3,7 s |
+
+Para medirlo en tu equipo, arranca el programa desde una consola con la
+variable `XMLHAWK_PROFILE`; muestra el tiempo de CPU por fotograma y lo que
+tarda cada reanálisis:
+
+```bat
+set XMLHAWK_PROFILE=1
+xmlhawk.exe
+```
+
+El núcleo también tiene una prueba de rendimiento:
+`cargo run --release -p xmlhawk-core --example bench`.
+
 ## Hoja de ruta
 
 - [x] Vistas de cuadrícula, texto y esquema
@@ -309,9 +348,9 @@ Windows.
 - [x] Componentes de `xs:include` / `xs:import` en la vista de esquema
 - [x] Restricciones de identidad (`key`, `keyref`, `unique`)
 - [x] Esquemas remotos (`http://`, `https://`) con caché local
+- [x] Vistas virtualizadas y ajustes de renderizado por software para archivos grandes y máquinas virtuales
 - [ ] XSLT y XQuery
 - [ ] Buscar y reemplazar, comparar documentos
-- [ ] Cuadrícula virtualizada para archivos muy grandes
 - [ ] Deducir un esquema a partir de varios documentos a la vez
 - [ ] Ejecutables firmados para Windows y paquetes para Linux y macOS
 

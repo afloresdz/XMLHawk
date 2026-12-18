@@ -289,6 +289,43 @@ no extra DLLs. Each release is built and started on Windows by
 
 </details>
 
+## Performance
+
+XMLHawk is tuned to stay smooth on machines without a GPU, such as virtual
+machines and remote desktops, where every pixel is drawn by the CPU:
+
+- Only what is on screen is laid out: grid rows and outline lines outside the
+  view are skipped, and the text editor only lays out the lines that change.
+- Backgrounds are not painted twice: panels do not paint over the window
+  background, and nested grid blocks do not repaint their parent's.
+- At most 60 frames per second, and none at all while you are not using it.
+- Large files (over 512 KB) are re-parsed when you pause typing, and the
+  previous document is freed in the background.
+
+Measured with software rendering (Mesa llvmpipe) on a 5,000-entry catalog
+(1.6 MB), compared with version 0.4.1:
+
+| Task | 0.4.1 | Now |
+| --- | --- | --- |
+| Scrolling the grid of a 500-entry catalog (CPU per frame) | 140 ms | 2 ms |
+| Typing in the text view | 150–700 ms per key, keys were lost | ~9 ms |
+| Opening the text view | ~750 ms | ~150 ms |
+| Entry helpers for an element with 5,000 children | 7 s | 17 ms |
+| XPath `//libro[anio > 2018]/titulo` (first / next queries) | 257 ms | 99 / 32 ms |
+| XSD validation | 44 ms | 27 ms |
+| Dragging a 360-box schema diagram (total CPU) | 13.8 s | 3.7 s |
+
+To measure on your own machine, start the program from a terminal with the
+`XMLHAWK_PROFILE` variable set; it prints the CPU time per frame and the time of
+each re-parse:
+
+```bat
+set XMLHAWK_PROFILE=1
+xmlhawk.exe
+```
+
+The core has a benchmark too: `cargo run --release -p xmlhawk-core --example bench`.
+
 ## Roadmap
 
 - [x] Grid, text and schema views
@@ -300,9 +337,9 @@ no extra DLLs. Each release is built and started on Windows by
 - [x] Components from `xs:include` / `xs:import` in the schema view
 - [x] Identity constraints (`key`, `keyref`, `unique`)
 - [x] Remote schemas (`http://`, `https://`) with a local cache
+- [x] Virtualized views and software-rendering tuning for large files and virtual machines
 - [ ] XSLT and XQuery
 - [ ] Find and replace, document comparison
-- [ ] Virtualized grid for very large files
 - [ ] Infer a schema from several documents at once
 - [ ] Signed Windows builds and packages for Linux and macOS
 
