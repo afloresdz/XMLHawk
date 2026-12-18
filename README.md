@@ -37,7 +37,9 @@
 XMLHawk is a desktop editor for XML and XSD, written in Rust. Browse documents as
 nested tables, explore schemas as diagrams, validate as you type, and let the
 schema guide every edit. It is free, open source and a single portable
-executable: no installer, no runtime, no account and no telemetry.
+executable: no installer, no runtime, no account and no telemetry. The only
+thing it fetches from the Internet is the schemas your documents point to, and
+that can be turned off.
 
 > [!NOTE]
 > XMLHawk is in early development (0.x preview builds). The core features work,
@@ -204,6 +206,11 @@ no extra DLLs. Each release is built and started on Windows by
 - Identity constraints: `xs:key`, `xs:unique` and `xs:keyref` (duplicate values,
   missing key fields and references to keys that do not exist), with the error
   marked on the field itself.
+- **Remote schemas**: `http://` and `https://` locations (and the files they
+  include with relative paths) are downloaded in the background and kept in a
+  local cache, so each one is fetched only once. Validation runs again by itself
+  when a download finishes. Turn it off in *XML → Download schemas from the
+  Internet*; *XML → Clear the downloaded schema cache* empties the cache.
 - Messages say what was expected at each point.
 - In an XSD, F8 checks that all its references (types, groups, elements) resolve,
   including those defined in its included and imported schemas.
@@ -277,7 +284,7 @@ no extra DLLs. Each release is built and started on Windows by
 - [x] XSD schema generation from an XML document
 - [x] Components from `xs:include` / `xs:import` in the schema view
 - [x] Identity constraints (`key`, `keyref`, `unique`)
-- [ ] Remote schemas (`http://`)
+- [x] Remote schemas (`http://`, `https://`) with a local cache
 - [ ] XSLT and XQuery
 - [ ] Find and replace, document comparison
 - [ ] Virtualized grid for very large files
@@ -377,7 +384,8 @@ Bug reports, ideas and pull requests are welcome, in English or Spanish.
 XMLHawk is built on [egui/eframe](https://github.com/emilk/egui),
 [wgpu](https://github.com/gfx-rs/wgpu), [roxmltree](https://github.com/RazrFalcon/roxmltree),
 [xee](https://github.com/Paligo/xee) and [xot](https://github.com/faassen/xot),
-[rfd](https://github.com/PolyMeilex/rfd) and [regex](https://github.com/rust-lang/regex).
+[rfd](https://github.com/PolyMeilex/rfd), [regex](https://github.com/rust-lang/regex) and
+[ureq](https://github.com/algesten/ureq).
 It ships the [Inter](https://rsms.me/inter/) and
 [JetBrains Mono](https://www.jetbrains.com/lp/mono/) typefaces (SIL OFL 1.1) and a
 selection of [Lucide](https://lucide.dev) icons (ISC); their licenses are in

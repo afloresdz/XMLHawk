@@ -243,6 +243,7 @@ fn components_list(ui: &mut egui::Ui, st: &SchemaState, acts: &mut Vec<Act>) {
                 resp.header_response.on_hover_text(match src {
                     crate::validation::Source::File(p) => p.display().to_string(),
                     crate::validation::Source::Sample(n) => n.clone(),
+                    crate::validation::Source::Remote(u) => u.clone(),
                 });
             }
         }

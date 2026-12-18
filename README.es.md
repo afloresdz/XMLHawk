@@ -38,7 +38,8 @@ XMLHawk es un editor de XML y XSD para escritorio, escrito en Rust. Muestra los
 documentos como tablas anidadas y los esquemas como diagramas, valida mientras
 escribes y deja que el esquema te guíe en cada cambio. Es libre, de código
 abierto y un único ejecutable portable: sin instalador, sin dependencias, sin
-cuentas y sin telemetría.
+cuentas y sin telemetría. Lo único que descarga de Internet son los esquemas que
+indican tus documentos, y se puede desactivar.
 
 > [!NOTE]
 > XMLHawk está en desarrollo inicial (versiones preliminares 0.x). Las funciones
@@ -210,6 +211,11 @@ Windows.
 - Restricciones de identidad: `xs:key`, `xs:unique` y `xs:keyref` (valores
   repetidos, campos de clave que faltan y referencias a claves que no existen),
   con el error marcado en el propio campo.
+- **Esquemas remotos**: las ubicaciones `http://` y `https://` (y los archivos
+  que incluyen con rutas relativas) se descargan en segundo plano y se guardan
+  en una caché local, así que cada uno se pide una sola vez. Al terminar la
+  descarga se vuelve a validar solo. Se desactiva en *XML → Descargar esquemas
+  de Internet*; *XML → Vaciar la caché de esquemas descargados* la vacía.
 - Los mensajes dicen qué se esperaba en cada punto.
 - En un XSD, F8 comprueba que todas sus referencias (tipos, grupos, elementos)
   se resuelven, también las definidas en los esquemas que incluye o importa.
@@ -285,7 +291,7 @@ Windows.
 - [x] Generar un esquema XSD a partir de un documento XML
 - [x] Componentes de `xs:include` / `xs:import` en la vista de esquema
 - [x] Restricciones de identidad (`key`, `keyref`, `unique`)
-- [ ] Esquemas remotos (`http://`)
+- [x] Esquemas remotos (`http://`, `https://`) con caché local
 - [ ] XSLT y XQuery
 - [ ] Buscar y reemplazar, comparar documentos
 - [ ] Cuadrícula virtualizada para archivos muy grandes
@@ -387,7 +393,8 @@ o en inglés.
 XMLHawk se apoya en [egui/eframe](https://github.com/emilk/egui),
 [wgpu](https://github.com/gfx-rs/wgpu), [roxmltree](https://github.com/RazrFalcon/roxmltree),
 [xee](https://github.com/Paligo/xee) y [xot](https://github.com/faassen/xot),
-[rfd](https://github.com/PolyMeilex/rfd) y [regex](https://github.com/rust-lang/regex).
+[rfd](https://github.com/PolyMeilex/rfd), [regex](https://github.com/rust-lang/regex) y
+[ureq](https://github.com/algesten/ureq).
 Incluye las tipografías [Inter](https://rsms.me/inter/) y
 [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL OFL 1.1) y una selección
 de iconos de [Lucide](https://lucide.dev) (ISC); sus licencias están en

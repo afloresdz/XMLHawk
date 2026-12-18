@@ -1,6 +1,7 @@
 //! Carga de esquemas para validar y asignación de un esquema a un documento.
 
 use xmlhawk_core::tr;
+use crate::remote;
 use crate::samples;
 use crate::tab::decode;
 use std::collections::HashSet;
@@ -18,6 +19,8 @@ pub enum Source {
     File(PathBuf),
     /// Uno de los ejemplos incluidos en el programa.
     Sample(String),
+    /// Una dirección `http://` o `https://` (se descarga y se guarda en caché).
+    Remote(String),
 }
 
 impl Source {
@@ -25,6 +28,10 @@ impl Source {
         match self {
             Source::File(p) => p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
             Source::Sample(n) => n.clone(),
+            Source::Remote(u) => {
+                let path = u.split(['?', '#']).next().unwrap_or(u);
+                path.trim_end_matches('/').rsplit('/').next().unwrap_or(u).to_string()
+            }
         }
     }
 
@@ -35,6 +42,7 @@ impl Source {
                 format!("archivo:{}", p.display())
             }
             Source::Sample(n) => format!("ejemplo:{n}"),
+            Source::Remote(u) => format!("url:{u}"),
         }
     }
 }
@@ -42,9 +50,12 @@ impl Source {
 /// Resuelve la ubicación de un esquema (`schemaLocation`) respecto a `base`.
 pub fn resolve_location(base: Option<&Source>, loc: &str) -> Result<Source, String> {
     let loc = loc.trim();
-    let lower = loc.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") {
-        return Err(tr!("No se descargan esquemas de Internet: {loc}", "Schemas are not downloaded from the Internet: {loc}"));
+    if remote::is_remote(loc) {
+        return Ok(Source::Remote(loc.to_string()));
+    }
+    if let Some(Source::Remote(b)) = base {
+        // Relativa a un esquema descargado: otra dirección del mismo servidor.
+        return Ok(Source::Remote(remote::join(b, loc)));
     }
     let local = if let Some(rest) = loc.strip_prefix("file:///") {
         // file:///C:/dir/a.xsd en Windows, file:///home/a.xsd en Linux
@@ -61,6 +72,7 @@ pub fn resolve_location(base: Option<&Source>, loc: &str) -> Result<Source, Stri
     }
     match base {
         Some(Source::File(b)) => Ok(Source::File(b.parent().unwrap_or(Path::new(".")).join(p))),
+        Some(Source::Remote(_)) => unreachable!(),
         Some(Source::Sample(_)) | None => {
             let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             if samples::get(&name).is_some() {
@@ -208,6 +220,20 @@ fn read_schema(
         Source::Sample(n) => match samples::get(n) {
             Some(t) => t.to_string(),
             None => return Err((true, tr!("No se encuentra el esquema {n}", "Schema {n} not found"))),
+        },
+        Source::Remote(u) => match remote::get(u) {
+            Ok(t) => t,
+            Err(remote::Fetch::Pending) => return Err((true, tr!("Descargando el esquema {u}…", "Downloading the schema {u}…"))),
+            Err(remote::Fetch::Disabled) => {
+                return Err((
+                    true,
+                    tr!(
+                        "No se descargan esquemas de Internet ({u}). Actívalo en XML → Descargar esquemas de Internet.",
+                        "Schemas are not downloaded from the Internet ({u}). Turn it on in XML → Download schemas from the Internet."
+                    ),
+                ))
+            }
+            Err(remote::Fetch::Failed(m)) => return Err((true, m)),
         },
     };
     let doc = Document::parse(&text).map_err(|e| {

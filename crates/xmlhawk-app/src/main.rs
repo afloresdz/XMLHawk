@@ -6,6 +6,7 @@ mod grid_view;
 mod helpers;
 mod highlight;
 mod outline;
+mod remote;
 mod samples;
 mod schema_view;
 mod tab;

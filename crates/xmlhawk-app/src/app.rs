@@ -58,11 +58,13 @@ struct Settings {
     dark: bool,
     /// Idioma elegido; si no hay, el del sistema.
     lang: Option<Lang>,
+    /// Descargar los esquemas `http://` y `https://` que piden los documentos.
+    remote_schemas: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { recent: Vec::new(), show_left: true, show_bottom: true, show_helpers: true, dark: true, lang: None }
+        Settings { recent: Vec::new(), show_left: true, show_bottom: true, show_helpers: true, dark: true, lang: None, remote_schemas: true }
     }
 }
 
@@ -112,6 +114,8 @@ pub struct XmlHawkApp {
     allow_exit: bool,
     untitled: u32,
     window_title: String,
+    /// Validación que esperaba a que se descargara un esquema: (pestaña, generación).
+    revalidate_after_download: Option<(u64, u64)>,
 }
 
 const NEW_DOC_ES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<raiz>\n  <elemento atributo=\"valor\">texto</elemento>\n</raiz>\n";
@@ -142,6 +146,7 @@ impl XmlHawkApp {
             .lang
             .unwrap_or_else(|| Lang::from_tag(&sys_locale::get_locale().unwrap_or_default()));
         set_lang(lang);
+        crate::remote::init(&cc.egui_ctx, settings.remote_schemas);
         let mut app = XmlHawkApp {
             tabs: Vec::new(),
             active: 0,
@@ -160,6 +165,7 @@ impl XmlHawkApp {
             allow_exit: false,
             untitled: 0,
             window_title: String::new(),
+            revalidate_after_download: None,
         };
         for f in files {
             app.open_path(&f);
@@ -380,15 +386,35 @@ impl XmlHawkApp {
             self.msg(Level::Warn, l("El documento no indica ningún esquema (xsi:noNamespaceSchemaLocation o xsi:schemaLocation).", "The document does not reference any schema (xsi:noNamespaceSchemaLocation or xsi:schemaLocation)."), Some(id), None);
             return;
         };
-        match tab.path.as_ref().and_then(|p| p.parent()).map(|d| d.join(&loc)) {
-            Some(p) if p.exists() => self.open_path(&p),
-            _ => {
-                if samples::get(&loc).is_some() {
-                    self.open_sample(&loc);
-                } else {
-                    self.msg(Level::Warn, tr!("No se encuentra el esquema «{loc}».", "Schema “{loc}” not found."), Some(id), None);
-                }
-            }
+        let base = match &tab.path {
+            Some(p) => Some(Source::File(p.clone())),
+            None => samples::get(&tab.title).map(|_| Source::Sample(tab.title.clone())),
+        };
+        match schemas::resolve_location(base.as_ref(), &loc) {
+            Ok(Source::File(p)) if p.exists() => self.open_path(&p),
+            Ok(Source::Sample(n)) => self.open_sample(&n),
+            // De Internet: se abre la copia descargada.
+            Ok(Source::Remote(u)) => match crate::remote::get(&u) {
+                Ok(_) => match crate::remote::cache_path(&u) {
+                    Some(p) => self.open_path(&p),
+                    None => self.msg(Level::Warn, tr!("No se encuentra el esquema «{loc}».", "Schema “{loc}” not found."), Some(id), None),
+                },
+                Err(crate::remote::Fetch::Pending) => self.msg(
+                    Level::Info,
+                    tr!("Descargando {u}… Vuelve a intentarlo en un momento.", "Downloading {u}… Try again in a moment."),
+                    Some(id),
+                    None,
+                ),
+                Err(crate::remote::Fetch::Disabled) => self.msg(
+                    Level::Warn,
+                    tr!("La descarga de esquemas de Internet está desactivada (XML → Descargar esquemas de Internet).", "Downloading schemas from the Internet is turned off (XML → Download schemas from the Internet)."),
+                    Some(id),
+                    None,
+                ),
+                Err(crate::remote::Fetch::Failed(m)) => self.msg(Level::Error, m, Some(id), None),
+            },
+            Ok(Source::File(_)) => self.msg(Level::Warn, tr!("No se encuentra el esquema «{loc}».", "Schema “{loc}” not found."), Some(id), None),
+            Err(e) => self.msg(Level::Warn, e, Some(id), None),
         }
     }
 
@@ -566,6 +592,8 @@ impl XmlHawkApp {
         }
         self.bottom = if state.is_valid() { BottomTab::Messages } else { BottomTab::Validation };
         self.settings.show_bottom = true;
+        // Si falta algún esquema que se está descargando, validar otra vez al terminar.
+        self.revalidate_after_download = crate::remote::pending().then(|| (id, crate::remote::generation()));
         let t = &mut self.tabs[self.active];
         if state.kind == ValidationKind::Instance {
             if let Some(schema) = &state.schema {
@@ -594,6 +622,7 @@ impl XmlHawkApp {
                 txt.strip_prefix("//?/").map(str::to_string).unwrap_or(txt)
             }
             Source::Sample(n) => n.clone(),
+            Source::Remote(u) => u.clone(),
         };
         let (schema, location, label, preferred_root) = if let Some(st) = &tab.schema {
             // `full` ya lleva los esquemas incluidos o importados.
@@ -1166,6 +1195,24 @@ impl XmlHawkApp {
                     ui.close();
                 }
                 ui.separator();
+                if ui
+                    .checkbox(&mut self.settings.remote_schemas, l("Descargar esquemas de Internet", "Download schemas from the Internet"))
+                    .on_hover_text(l(
+                        "Descarga los esquemas http:// y https:// que indican los documentos y los guarda en una caché.",
+                        "Downloads the http:// and https:// schemas that documents point to, and keeps them in a cache.",
+                    ))
+                    .changed()
+                {
+                    crate::remote::set_enabled(self.settings.remote_schemas);
+                }
+                if ui.button(l("Vaciar la caché de esquemas descargados", "Clear the downloaded schema cache")).clicked() {
+                    ui.close();
+                    match crate::remote::clear_cache() {
+                        Ok(()) => self.msg(Level::Info, l("Caché de esquemas vaciada.", "Schema cache cleared."), None, None),
+                        Err(e) => self.msg(Level::Error, tr!("No se pudo vaciar la caché: {e}", "Could not clear the cache: {e}"), None, None),
+                    }
+                }
+                ui.separator();
                 if shortcut_button(ui, l("Evaluar XPath…", "Evaluate XPath…"), "F10") {
                     self.bottom = BottomTab::XPath;
                     self.settings.show_bottom = true;
@@ -1439,7 +1486,7 @@ impl XmlHawkApp {
             Some(p) => Some(Source::File(p.clone())),
             None => samples::get(&tab.title).map(|_| Source::Sample(tab.title.clone())),
         };
-        let key = format!("{:?}|{}", base.as_ref().map(|b| b.label()), locs.join(" "));
+        let key = format!("{:?}|{}|{}", base.as_ref().map(|b| b.label()), locs.join(" "), crate::remote::generation());
         if key == tab.assist_key {
             return;
         }
@@ -1477,6 +1524,25 @@ impl XmlHawkApp {
         }
     }
 
+    /// Avisa de las descargas de esquemas terminadas y repite la validación
+    /// que las estaba esperando.
+    fn remote_downloads(&mut self) {
+        for (url, error) in crate::remote::take_finished() {
+            match error {
+                None => self.msg(Level::Info, tr!("Esquema descargado: {url}", "Schema downloaded: {url}"), None, None),
+                Some(e) => self.msg(Level::Error, crate::remote::failure_message(&url, &e), None, None),
+            }
+        }
+        if let Some((tab_id, generation)) = self.revalidate_after_download {
+            if crate::remote::generation() != generation {
+                self.revalidate_after_download = None;
+                if self.tabs.get(self.active).is_some_and(|t| t.id == tab_id) {
+                    self.validate_active();
+                }
+            }
+        }
+    }
+
     /// Carga los esquemas que incluye o importa el XSD activo, para el diagrama.
     /// Se recargan cuando cambian sus `xs:include` / `xs:import` o al pedirlo.
     fn ensure_schema_includes(&mut self) {
@@ -1486,7 +1552,7 @@ impl XmlHawkApp {
             Some(p) => Some(Source::File(p.clone())),
             None => samples::get(&tab.title).map(|_| Source::Sample(tab.title.clone())),
         };
-        let mut key = format!("{:?}|{:?}", base.as_ref().map(|b| b.label()), st.schema.target_ns);
+        let mut key = format!("{:?}|{:?}|{}", base.as_ref().map(|b| b.label()), st.schema.target_ns, crate::remote::generation());
         for inc in &st.schema.includes {
             key.push_str(&format!("|{:?} {:?} {:?}", inc.kind, inc.location, inc.namespace));
         }
@@ -1559,6 +1625,11 @@ impl XmlHawkApp {
                 }
             }
             Some(Source::Sample(name)) => self.open_sample(&name),
+            // Un esquema de Internet: se abre la copia de la caché.
+            Some(Source::Remote(url)) => match crate::remote::cache_path(&url).filter(|p| p.exists()) {
+                Some(p) => self.open_path(&p),
+                None => return,
+            },
             None => return,
         }
         let t = &mut self.tabs[self.active];
@@ -2095,6 +2166,7 @@ impl eframe::App for XmlHawkApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
+        self.remote_downloads();
         self.ensure_assist_schema();
         self.ensure_schema_includes();
 
