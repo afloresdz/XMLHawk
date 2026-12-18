@@ -17,6 +17,8 @@
 use crate::highlight::{Highlighted, Span};
 use eframe::egui::{self, Galley};
 use eframe::epaint::text::{ByteIndex, LayoutJob, LayoutSection};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -91,8 +93,12 @@ impl IncrementalLayout {
         let old_count = self.lines.len();
         let new_count = ranges.len();
         let mut old_lines: Vec<Option<Line>> = std::mem::take(&mut self.lines).into_iter().map(Some).collect();
-        let mut galleys = Vec::with_capacity(new_count);
-        let mut lines = Vec::with_capacity(new_count);
+        let mut galleys: Vec<Arc<Galley>> = Vec::with_capacity(new_count);
+        let mut lines: Vec<Line> = Vec::with_capacity(new_count);
+        // Líneas nuevas ya maquetadas en esta llamada, por su contenido: en XML
+        // se repiten muchas (`</libro>`, sangrías…) y se comparten sin crear
+        // otra vez su descripción para egui.
+        let mut made: HashMap<u64, usize> = HashMap::new();
         let mut first = 0usize;
         for (i, r) in ranges.iter().enumerate() {
             while first < spans.len() && spans[first].end as usize <= r.start {
@@ -118,6 +124,18 @@ impl IncrementalLayout {
             let galley = match reused {
                 Some(old) => old.galley,
                 None => {
+                    let key = line_key(&text[r.clone()], new_spans, r.start, r.len());
+                    let same = made.get(&key).map(|&k| &lines[k]).filter(|o| {
+                        text[o.range.clone()] == text[r.clone()]
+                            && same_spans(line_slice(spans, o.first_span, o.range.end), o.range.start, new_spans, r.start, r.len())
+                    });
+                    if let Some(o) = same {
+                        let g = o.galley.clone();
+                        galleys.push(g.clone());
+                        lines.push(Line { range: r.clone(), first_span: first, galley: g });
+                        continue;
+                    }
+                    made.insert(key, lines.len());
                     let line_job = LayoutJob {
                         text: text[r.clone()].to_owned(),
                         sections: new_spans.iter().map(|s| section(s, &highlighted, r.start, r.end)).collect(),
@@ -141,7 +159,13 @@ impl IncrementalLayout {
         self.job = Some(job.clone());
         self.lines = lines;
         self.highlighted = highlighted;
-        Arc::new(Galley::concat(job, &galleys, ppp))
+        let mut galley = Galley::concat(job, &galleys, ppp);
+        // egui reserva en cada fotograma sitio para todos los vértices del texto,
+        // aunque solo dibuja las filas visibles: con un archivo grande eran
+        // decenas de megas por fotograma. Basta con lo que cabe en pantalla.
+        galley.num_vertices = galley.num_vertices.min(16 * 1024);
+        galley.num_indices = galley.num_indices.min(24 * 1024);
+        Arc::new(galley)
     }
 }
 
@@ -169,6 +193,16 @@ fn common_suffix(a: &[u8], b: &[u8]) -> usize {
         i += 1;
     }
     i
+}
+
+/// Huella del contenido de una línea: su texto y sus tramos relativos.
+fn line_key(line: &str, spans: &[Span], start: usize, len: usize) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    line.hash(&mut h);
+    for s in spans {
+        ((s.start as usize).saturating_sub(start), (s.end as usize).saturating_sub(start).min(len), s.style).hash(&mut h);
+    }
+    h.finish()
 }
 
 /// Tramos que tocan una línea que acaba en `end`, desde `first` (como los
