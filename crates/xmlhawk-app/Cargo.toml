@@ -18,6 +18,8 @@ rfd = "0.18.0"
 serde = { version = "1", features = ["derive"] }
 # Descarga de esquemas remotos; en Windows usa el TLS del sistema (SChannel).
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
+# Fechas en hora local (ya la usa xee para XPath).
+chrono = "0.4"
 
 
 [target.'cfg(windows)'.build-dependencies]

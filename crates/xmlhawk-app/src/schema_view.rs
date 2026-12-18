@@ -240,10 +240,20 @@ fn components_list(ui: &mut egui::Ui, st: &SchemaState, acts: &mut Vec<Act>) {
                 sections(ui);
             });
             if let (Some(src), true) = (&part.source, pi > 0) {
-                resp.header_response.on_hover_text(match src {
-                    crate::validation::Source::File(p) => p.display().to_string(),
-                    crate::validation::Source::Sample(n) => n.clone(),
-                    crate::validation::Source::Remote(u) => u.clone(),
+                resp.header_response.on_hover_ui(|ui| match src {
+                    crate::validation::Source::File(p) => {
+                        ui.label(p.display().to_string());
+                    }
+                    crate::validation::Source::Sample(n) => {
+                        ui.label(n);
+                    }
+                    crate::validation::Source::Remote(u) => {
+                        ui.label(u);
+                        if let Some(m) = crate::remote::meta(u) {
+                            ui.label(tr!("Última actualización: {}", "Last updated: {}", crate::remote::format_time(m.updated)));
+                            ui.label(tr!("Última comprobación: {}", "Last checked: {}", crate::remote::format_time(m.checked)));
+                        }
+                    }
                 });
             }
         }

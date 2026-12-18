@@ -116,6 +116,8 @@ pub struct XmlHawkApp {
     window_title: String,
     /// Validación que esperaba a que se descargara un esquema: (pestaña, generación).
     revalidate_after_download: Option<(u64, u64)>,
+    /// Diálogo «Esquemas descargados» abierto.
+    remote_dialog: bool,
 }
 
 const NEW_DOC_ES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<raiz>\n  <elemento atributo=\"valor\">texto</elemento>\n</raiz>\n";
@@ -129,13 +131,9 @@ fn ctrl_shift() -> Modifiers {
     Modifiers::COMMAND | Modifiers::SHIFT
 }
 
+/// Hora local de un mensaje.
 fn now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    // Hora UTC; suficiente para ordenar los mensajes de la sesión.
-    format!("{:02}:{:02}:{:02}", (secs / 3600) % 24, (secs / 60) % 60, secs % 60)
+    chrono::Local::now().format("%H:%M:%S").to_string()
 }
 
 impl XmlHawkApp {
@@ -166,6 +164,7 @@ impl XmlHawkApp {
             untitled: 0,
             window_title: String::new(),
             revalidate_after_download: None,
+            remote_dialog: false,
         };
         for f in files {
             app.open_path(&f);
@@ -1205,12 +1204,9 @@ impl XmlHawkApp {
                 {
                     crate::remote::set_enabled(self.settings.remote_schemas);
                 }
-                if ui.button(l("Vaciar la caché de esquemas descargados", "Clear the downloaded schema cache")).clicked() {
+                if ui.button(l("Esquemas descargados…", "Downloaded schemas…")).clicked() {
                     ui.close();
-                    match crate::remote::clear_cache() {
-                        Ok(()) => self.msg(Level::Info, l("Caché de esquemas vaciada.", "Schema cache cleared."), None, None),
-                        Err(e) => self.msg(Level::Error, tr!("No se pudo vaciar la caché: {e}", "Could not clear the cache: {e}"), None, None),
-                    }
+                    self.remote_dialog = true;
                 }
                 ui.separator();
                 if shortcut_button(ui, l("Evaluar XPath…", "Evaluate XPath…"), "F10") {
@@ -1524,13 +1520,104 @@ impl XmlHawkApp {
         }
     }
 
+    /// Diálogo con los esquemas descargados de Internet: cuándo se actualizó y
+    /// cuándo se comprobó cada uno, buscar versiones nuevas y vaciar la caché.
+    fn remote_dialog_ui(&mut self, ctx: &egui::Context) {
+        if !self.remote_dialog {
+            return;
+        }
+        let entries = crate::remote::entries();
+        let mut close = false;
+        let mut check = false;
+        let mut clear = false;
+        let modal = egui::Modal::new(egui::Id::unique("esquemas-descargados")).show(ctx, |ui| {
+            ui.set_width(640.0);
+            ui.heading(l("Esquemas descargados", "Downloaded schemas"));
+            ui.label(
+                RichText::new(l(
+                    "Los esquemas http:// y https:// se guardan en una caché. Una vez al día se pregunta al servidor si hay una versión nueva.",
+                    "http:// and https:// schemas are kept in a cache. Once a day the server is asked whether there is a newer version.",
+                ))
+                .color(c().muted),
+            );
+            ui.add_space(6.0);
+            if ui
+                .checkbox(&mut self.settings.remote_schemas, l("Descargar esquemas de Internet", "Download schemas from the Internet"))
+                .changed()
+            {
+                crate::remote::set_enabled(self.settings.remote_schemas);
+            }
+            ui.add_space(6.0);
+            if entries.is_empty() {
+                ui.label(RichText::new(l("Todavía no se ha descargado ningún esquema.", "No schemas have been downloaded yet.")).italics().color(c().muted));
+            } else {
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    egui::Grid::new("tabla-esquemas-descargados").striped(true).num_columns(3).spacing([16.0, 6.0]).show(ui, |ui| {
+                        ui.label(RichText::new(l("Esquema", "Schema")).strong());
+                        ui.label(RichText::new(l("Última actualización", "Last updated")).strong());
+                        ui.label(RichText::new(l("Última comprobación", "Last checked")).strong());
+                        ui.end_row();
+                        for e in &entries {
+                            let name = e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                            ui.label(&name).on_hover_text(format!("{}\n{} KB", e.meta.url, e.size.div_ceil(1024)));
+                            ui.label(crate::remote::format_time(e.meta.updated));
+                            if e.checking {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label(l("comprobando…", "checking…"));
+                                });
+                            } else if let Some(err) = &e.error {
+                                ui.label(RichText::new(format!("⚠ {}", crate::remote::format_time(e.meta.checked))).color(c().warn))
+                                    .on_hover_text(tr!("No se pudo comprobar: {err}", "Could not check: {err}"));
+                            } else {
+                                ui.label(crate::remote::format_time(e.meta.checked));
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let can_check = !entries.is_empty() && self.settings.remote_schemas && !crate::remote::checking();
+                if ui.add_enabled(can_check, theme::primary_button(l("Buscar actualizaciones ahora", "Check for updates now"))).clicked() {
+                    check = true;
+                }
+                if ui.add_enabled(!entries.is_empty(), egui::Button::new(l("Vaciar la caché", "Clear the cache"))).clicked() {
+                    clear = true;
+                }
+                if ui.button(l("Cerrar", "Close")).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if check {
+            crate::remote::check_all();
+        }
+        if clear {
+            match crate::remote::clear_cache() {
+                Ok(()) => self.msg(Level::Info, l("Caché de esquemas vaciada.", "Schema cache cleared."), None, None),
+                Err(e) => self.msg(Level::Error, tr!("No se pudo vaciar la caché: {e}", "Could not clear the cache: {e}"), None, None),
+            }
+        }
+        if close || modal.should_close() {
+            self.remote_dialog = false;
+        }
+    }
+
     /// Avisa de las descargas de esquemas terminadas y repite la validación
     /// que las estaba esperando.
     fn remote_downloads(&mut self) {
-        for (url, error) in crate::remote::take_finished() {
-            match error {
-                None => self.msg(Level::Info, tr!("Esquema descargado: {url}", "Schema downloaded: {url}"), None, None),
-                Some(e) => self.msg(Level::Error, crate::remote::failure_message(&url, &e), None, None),
+        for event in crate::remote::take_events() {
+            match event {
+                crate::remote::Event::Downloaded(url) => self.msg(Level::Info, tr!("Esquema descargado: {url}", "Schema downloaded: {url}"), None, None),
+                crate::remote::Event::Updated(url) => self.msg(
+                    Level::Info,
+                    tr!("Esquema actualizado (había una versión nueva en el servidor): {url}", "Schema updated (there was a newer version on the server): {url}"),
+                    None,
+                    None,
+                ),
+                crate::remote::Event::Failed(url, e) => self.msg(Level::Error, crate::remote::failure_message(&url, &e), None, None),
             }
         }
         if let Some((tab_id, generation)) = self.revalidate_after_download {
@@ -1557,6 +1644,18 @@ impl XmlHawkApp {
             key.push_str(&format!("|{:?} {:?} {:?}", inc.kind, inc.location, inc.namespace));
         }
         let reload = st.reload_requested;
+        if reload {
+            // Preguntar también al servidor por los esquemas descargados de Internet.
+            let urls: Vec<String> = st
+                .parts
+                .iter()
+                .filter_map(|p| match &p.source {
+                    Some(Source::Remote(u)) => Some(u.clone()),
+                    _ => None,
+                })
+                .collect();
+            crate::remote::check_now(urls);
+        }
         let current = tab.included.as_ref().map(|i| i.key.as_str()).unwrap_or("");
         if key == current && !reload {
             return;
@@ -1956,6 +2055,7 @@ impl XmlHawkApp {
         }
         self.generate_dialog_ui(ctx);
         self.infer_dialog_ui(ctx);
+        self.remote_dialog_ui(ctx);
         if self.shortcuts_help {
             let r = egui::Modal::new(egui::Id::unique("atajos")).show(ctx, |ui| {
                 ui.set_width(380.0);

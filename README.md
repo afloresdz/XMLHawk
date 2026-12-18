@@ -208,9 +208,15 @@ no extra DLLs. Each release is built and started on Windows by
   marked on the field itself.
 - **Remote schemas**: `http://` and `https://` locations (and the files they
   include with relative paths) are downloaded in the background and kept in a
-  local cache, so each one is fetched only once. Validation runs again by itself
-  when a download finishes. Turn it off in *XML → Download schemas from the
-  Internet*; *XML → Clear the downloaded schema cache* empties the cache.
+  local cache. Validation runs again by itself when a download finishes.
+  - Once a day the server is asked whether each cached schema has changed (a
+    conditional request: if nothing changed, the file is not sent again). A newer
+    version replaces the cached one and is reported in *Messages*; offline, the
+    cached copy keeps working.
+  - *XML → Downloaded schemas…* lists each schema with when it was last updated
+    and last checked, and can check for updates now or clear the cache.
+    *Reload included schemas* in the schema view also checks its remote files.
+  - Turn downloads off in *XML → Download schemas from the Internet*.
 - Messages say what was expected at each point.
 - In an XSD, F8 checks that all its references (types, groups, elements) resolve,
   including those defined in its included and imported schemas.

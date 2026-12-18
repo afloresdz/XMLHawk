@@ -213,9 +213,16 @@ Windows.
   con el error marcado en el propio campo.
 - **Esquemas remotos**: las ubicaciones `http://` y `https://` (y los archivos
   que incluyen con rutas relativas) se descargan en segundo plano y se guardan
-  en una caché local, así que cada uno se pide una sola vez. Al terminar la
-  descarga se vuelve a validar solo. Se desactiva en *XML → Descargar esquemas
-  de Internet*; *XML → Vaciar la caché de esquemas descargados* la vacía.
+  en una caché local. Al terminar la descarga se vuelve a validar solo.
+  - Una vez al día se pregunta al servidor si cada esquema guardado ha cambiado
+    (con una petición condicional: si no hay cambios, no se vuelve a enviar el
+    archivo). Una versión nueva sustituye a la guardada y se avisa en
+    *Mensajes*; sin conexión se sigue usando la copia guardada.
+  - *XML → Esquemas descargados…* lista cada esquema con su última
+    actualización y su última comprobación, y permite buscar actualizaciones al
+    momento o vaciar la caché. *Volver a cargar los esquemas incluidos*, en la
+    vista de esquema, también comprueba sus archivos remotos.
+  - Las descargas se desactivan en *XML → Descargar esquemas de Internet*.
 - Los mensajes dicen qué se esperaba en cada punto.
 - En un XSD, F8 comprueba que todas sus referencias (tipos, grupos, elementos)
   se resuelven, también las definidas en los esquemas que incluye o importa.
