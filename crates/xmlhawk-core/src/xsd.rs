@@ -301,6 +301,23 @@ pub fn is_schema(doc: &Document) -> bool {
         .unwrap_or(false)
 }
 
+/// Texto de `xs:documentation` sin la sangría del archivo, pero con sus saltos
+/// de línea (listas de códigos, párrafos). Las líneas en blanco seguidas se
+/// quedan en una, y se quitan las del principio y el final.
+pub fn clean_documentation(raw: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let l = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !l.is_empty() || out.last().is_some_and(|x: &String| !x.is_empty()) {
+            out.push(l);
+        }
+    }
+    while out.last().is_some_and(|x| x.is_empty()) {
+        out.pop();
+    }
+    out.join("\n")
+}
+
 struct Ctx<'a> {
     doc: &'a Document,
     src: u16,
@@ -360,8 +377,7 @@ impl<'a> Ctx<'a> {
             if name == "annotation" {
                 for (d, dn) in self.xs_children(c) {
                     if dn == "documentation" {
-                        let text = self.all_text(d);
-                        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        let text = clean_documentation(&self.all_text(d));
                         if !text.is_empty() {
                             return Some(text);
                         }
@@ -1231,5 +1247,12 @@ mod tests {
         assert_eq!(cat.src, 3);
         assert!(s.effective_attributes(cat, 0).iter().all(|a| a.src == 3));
         assert_eq!(Schema::from_document(&doc).unwrap().elements[0].src, 0);
+    }
+
+    #[test]
+    fn documentation_keeps_line_breaks() {
+        let raw = "\n   1 - Dominio y   Cargas\n\t\t\t   2 - Solo Cargas\n\n\n   Otros\n   ";
+        assert_eq!(clean_documentation(raw), "1 - Dominio y Cargas\n2 - Solo Cargas\n\nOtros");
+        assert_eq!(clean_documentation("  una línea  "), "una línea");
     }
 }

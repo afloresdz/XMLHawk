@@ -400,8 +400,11 @@ pub fn attributes_table(ui: &mut egui::Ui, attrs: &[xmlhawk_core::xsd::Attribute
         ui.label(RichText::new(l("Uso", "Use")).strong());
         ui.end_row();
         for a in attrs {
-            ui.label(RichText::new(&a.name).color(c().syn_attr));
-            ui.label(a.type_ref.as_ref().map(|t| t.display.clone()).unwrap_or_else(|| "—".into()));
+            let name = ui.label(RichText::new(&a.name).color(c().syn_attr));
+            if let Some(d) = &a.doc {
+                name.on_hover_text(d);
+            }
+            ui.label(attr_type_label(a));
             let uso = match a.use_ {
                 Use::Required => l("obligatorio", "required"),
                 Use::Optional => l("opcional", "optional"),
@@ -418,6 +421,28 @@ pub fn attributes_table(ui: &mut egui::Ui, attrs: &[xmlhawk_core::xsd::Attribute
             ui.end_row();
         }
     });
+    // La documentación de cada atributo, debajo (puede ser larga: listas de códigos).
+    for a in attrs.iter().filter(|a| a.doc.is_some()) {
+        ui.add_space(4.0);
+        ui.label(RichText::new(&a.name).color(c().syn_attr).strong());
+        ui.label(RichText::new(a.doc.as_deref().unwrap_or_default()).italics().color(c().muted));
+    }
+}
+
+/// Tipo de un atributo para mostrar: el que indica, la base de su tipo en línea
+/// o, si no indica ninguno, `xs:anySimpleType`.
+fn attr_type_label(a: &xmlhawk_core::xsd::AttributeDecl) -> String {
+    if let Some(t) = &a.type_ref {
+        return t.display.clone();
+    }
+    if let Some(st) = &a.inline {
+        let bases: Vec<String> = st.base.iter().map(|b| b.display.clone()).collect();
+        return if bases.is_empty() { l("(anónimo)", "(anonymous)").to_string() } else { bases.join(" | ") };
+    }
+    if a.reference.is_some() {
+        return String::new();
+    }
+    "xs:anySimpleType".to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -433,7 +458,8 @@ struct Lay {
     info_left: Option<Arc<Galley>>,
     info_right: Option<Arc<Galley>>,
     doc: Option<Arc<Galley>>,
-    attrs: Vec<(Arc<Galley>, Arc<Galley>, bool)>,
+    /// Nombre, tipo, obligatorio y documentación de cada atributo.
+    attrs: Vec<(Arc<Galley>, Arc<Galley>, bool, Option<Arc<Galley>>)>,
     attrs_rect_rel: Option<Rect>,
     has_children: bool,
 }
@@ -457,9 +483,9 @@ impl Painter<'_> {
         self.ui.painter().layout_no_wrap(s.to_string(), self.font(size), color)
     }
 
-    fn wrapped(&self, s: &str, size: f32, color: Color32, width: f32) -> Arc<Galley> {
+    fn wrapped(&self, s: &str, size: f32, color: Color32, width: f32, max_rows: usize) -> Arc<Galley> {
         let mut job = egui::text::LayoutJob::simple(s.to_string(), self.font(size), color, width);
-        job.wrap.max_rows = 3;
+        job.wrap.max_rows = max_rows;
         job.wrap.break_anywhere = false;
         let fmt = egui::TextFormat { font_id: self.font(size), color, italics: true, ..Default::default() };
         job.sections[0].format = fmt;
@@ -517,7 +543,7 @@ impl Painter<'_> {
         };
         let doc = doc_text
             .filter(|_| self.show_docs)
-            .map(|d| self.wrapped(&d, 11.0, c().dia_doc, (block.x).max(200.0 * z)));
+            .map(|d| self.wrapped(&d, 11.0, c().dia_doc, (block.x).max(220.0 * z), 10));
         if let Some(g) = &doc {
             block.x = block.x.max(g.size().x);
             block.y += g.size().y + 2.0 * z;
@@ -534,14 +560,16 @@ impl Painter<'_> {
                 for a in &list {
                     let required = a.use_ == Use::Required;
                     let n = self.text(&a.name, 12.0, if required { c().syn_attr } else { c().dia_attr_optional });
-                    let t = self.text(
-                        &a.type_ref.as_ref().map(|t| t.display.clone()).unwrap_or_default(),
-                        11.0,
-                        c().muted,
-                    );
+                    let t = self.text(&attr_type_label(a), 11.0, c().muted);
+                    // Documentación del atributo bajo su nombre (p. ej. una lista de códigos).
+                    let doc = a.doc.as_ref().filter(|_| self.show_docs).map(|d| self.wrapped(d, 10.5, c().dia_doc, 260.0 * z, 16));
                     w = w.max(n.size().x + t.size().x + 30.0 * z);
                     h += n.size().y.max(t.size().y) + 2.0 * z;
-                    attrs.push((n, t, required));
+                    if let Some(g) = &doc {
+                        w = w.max(g.size().x + 26.0 * z);
+                        h += g.size().y + 3.0 * z;
+                    }
+                    attrs.push((n, t, required, doc));
                 }
                 let top = block.y + 4.0 * z;
                 let r = Rect::from_min_size(pos2(0.0, top), vec2(w.max(110.0 * z), h + 4.0 * z));
@@ -712,12 +740,16 @@ impl Painter<'_> {
             p.rect_stroke(r, 3.0 * z, Stroke::new(1.0, c().dia_attr_stroke), egui::StrokeKind::Inside);
             p.text(pos2(r.left() + 6.0 * z, r.top() + 2.0 * z), egui::Align2::LEFT_TOP, l("atributos", "attributes"), self.font(10.0), c().dia_attr_stroke);
             let mut ay = r.top() + 16.0 * z;
-            for (n, t, required) in &lay.attrs {
+            for (n, t, required, doc) in &lay.attrs {
                 let mark = if *required { "=" } else { "?" };
                 p.text(pos2(r.left() + 6.0 * z, ay), egui::Align2::LEFT_TOP, mark, self.font(11.0), c().dia_attr_stroke);
                 p.galley(pos2(r.left() + 18.0 * z, ay), n.clone(), c().syn_attr);
                 p.galley(pos2(r.right() - t.size().x - 6.0 * z, ay), t.clone(), c().muted);
                 ay += n.size().y.max(t.size().y) + 2.0 * z;
+                if let Some(g) = doc {
+                    p.galley(pos2(r.left() + 18.0 * z, ay), g.clone(), c().dia_doc);
+                    ay += g.size().y + 3.0 * z;
+                }
             }
         }
 
@@ -764,6 +796,16 @@ impl Painter<'_> {
             _ => None,
         };
         let mut hover = node.name();
+        let full_doc = match &node.kind {
+            DKind::Element { decl } => self.schema.resolve_element(decl).doc.clone(),
+            DKind::ComplexType { ty } => ty.doc.clone(),
+            DKind::Group { group } => group.doc.clone(),
+            _ => None,
+        };
+        if let Some(d) = full_doc {
+            hover.push_str("\n\n");
+            hover.push_str(&d);
+        }
         let other_file = source.filter(|(src, _)| *src != 0).and_then(|(src, _)| self.files.get(src as usize).copied());
         if let Some(f) = other_file {
             hover.push_str(&tr!("\nDefinido en {f}", "\nDefined in {f}"));
