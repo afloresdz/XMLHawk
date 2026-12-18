@@ -58,12 +58,25 @@ freedom.*
 
 ```
 branding/
-├── logo/      xmlhawk-dark.svg, xmlhawk-light.svg, xmlhawk-monochrome.svg, xmlhawk-symbol.svg  (pendientes)
-├── icons/     app.ico, app.icns, app.png                                                     (pendientes)
-├── social/    github-banner.png, release-template.png                                        (pendientes)
+├── logo/
+│   ├── xmlhawk-logo-dark.svg / .png       símbolo + nombre, para fondos oscuros
+│   ├── xmlhawk-logo-light.svg / .png      símbolo + nombre, para fondos claros
+│   ├── xmlhawk-logo-tagline-dark.svg      con el eslogan, fondos oscuros
+│   ├── xmlhawk-logo-tagline-light.svg     con el eslogan, fondos claros
+│   └── xmlhawk-mark.svg                   solo el símbolo
+├── icons/
+│   ├── xmlhawk-icon.svg                   icono de aplicación (símbolo sobre Hawk Slate)
+│   ├── xmlhawk-icon-small.svg             variante para 16–32 px
+│   ├── xmlhawk-icon-256/512/1024.png
+│   └── xmlhawk.ico                        16–256 px, el mismo que lleva el .exe
+├── social/    github-banner.png, release-template.png (pendientes)
 ├── theme/     tokens.css
 └── BRAND.md
 ```
 
-Mientras no estén los vectoriales definitivos, la aplicación usa un icono
-provisional con los colores de la marca (`crates/xmlhawk-app/assets/xmlhawk.ico`).
+Los vectoriales están trazados a partir de las láminas de la guía de marca
+(fondo transparente; colores exactos de la paleta). Cuando estén los archivos
+exportados desde el diseño original, sustitúyelos con los mismos nombres: el
+README, el icono del `.exe` (`crates/xmlhawk-app/assets/xmlhawk.ico`), el de la
+ventana (`assets/xmlhawk.png`) y el símbolo de la barra de herramientas
+(`assets/xmlhawk-mark.png`) se generan a partir de ellos.

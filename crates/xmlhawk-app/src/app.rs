@@ -2084,10 +2084,28 @@ impl eframe::App for XmlHawkApp {
     }
 }
 
-/// Logotipo tipográfico: «XML» en el color del texto y «Hawk» en menta.
+/// Símbolo del logotipo (la X con el halcón), cargado una sola vez como textura.
+fn mark_texture(ctx: &egui::Context) -> egui::TextureHandle {
+    let id = egui::Id::unique("xmlhawk-simbolo");
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return t;
+    }
+    let png = eframe::icon_data::from_png_bytes(include_bytes!("../assets/xmlhawk-mark.png")).unwrap_or_default();
+    let image = egui::ColorImage::from_rgba_unmultiplied([png.width as usize, png.height as usize], &png.rgba);
+    let t = ctx.load_texture("xmlhawk-simbolo", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    t
+}
+
+/// Logotipo: el símbolo, «XML» en el color del texto y «Hawk» en menta.
 fn wordmark(ui: &mut egui::Ui, size: f32) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
+        let mark = mark_texture(ui.ctx());
+        let h = size * 1.3;
+        let w = h * mark.resolution_vec2().x / mark.resolution_vec2().y.max(1.0);
+        ui.add(egui::Image::new((mark.id(), mark.resolution_vec2())).fit_to_exact_size(egui::vec2(w, h)));
+        ui.add_space(size * 0.35);
         let hawk = if theme::is_dark() { MINT } else { MINT_DARK };
         ui.label(RichText::new("XML").font(theme::semibold(size)).color(c().text));
         ui.label(RichText::new("Hawk").font(theme::semibold(size)).color(hawk));

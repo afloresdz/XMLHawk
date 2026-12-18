@@ -1,8 +1,9 @@
 <p align="center">
-  <img src="crates/xmlhawk-app/assets/xmlhawk.png" width="96" height="96" alt="XMLHawk icon">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/logo/xmlhawk-logo-dark.svg">
+    <img src="branding/logo/xmlhawk-logo-light.svg" width="420" alt="XMLHawk">
+  </picture>
 </p>
-
-<h1 align="center">XMLHawk</h1>
 
 <p align="center">
   <strong>Structure without limits.</strong><br>
