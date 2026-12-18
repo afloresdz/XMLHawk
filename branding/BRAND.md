@@ -69,7 +69,7 @@ branding/
 │   ├── xmlhawk-icon-small.svg             variante para 16–32 px
 │   ├── xmlhawk-icon-256/512/1024.png
 │   └── xmlhawk.ico                        16–256 px, el mismo que lleva el .exe
-├── social/    github-banner.png, release-template.png (pendientes)
+├── social/    xmlhawk-social.svg / .png    vista previa para redes y GitHub (1280×640)
 ├── theme/     tokens.css
 └── BRAND.md
 ```
