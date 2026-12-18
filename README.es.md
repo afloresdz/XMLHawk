@@ -198,7 +198,8 @@ Windows.
   ventana.
 - Las anotaciones de elementos, tipos y atributos aparecen bajo cada caja, con
   sus saltos de línea (por ejemplo, una lista de códigos); al pasar el ratón por
-  una caja se ve el texto completo.
+  una caja se ve el texto completo. Los valores permitidos (enumeraciones)
+  aparecen bajo el tipo de cada elemento y atributo.
 - También se cargan los esquemas de `xs:include` y `xs:import` (y de
   `xs:redefine` y `xs:override`): sus componentes aparecen agrupados por
   archivo, el diagrama sigue las referencias hasta ellos e *Ir a la definición*

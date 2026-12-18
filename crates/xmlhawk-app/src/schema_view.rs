@@ -129,7 +129,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut DocTab, show_components: &mut bool) -> 
                             ui.label(RichText::new(d).italics().color(c().muted));
                         }
                         let ct = xmlhawk_core::xsd::ComplexType { attributes: g.attributes.clone(), ..Default::default() };
-                        attributes_table(ui, &st.full.effective_attributes(&ct, 0));
+                        attributes_table(ui, &st.full, &st.full.effective_attributes(&ct, 0));
                         defined_in(ui, st.part_label(g.src).filter(|_| g.src != 0));
                         if ui.link(l("Ir a la definición", "Go to definition")).clicked() {
                             acts.push(Act::Jump(g.src, g.node));
@@ -401,7 +401,7 @@ fn simple_type_card(ui: &mut egui::Ui, t: &SimpleType, from: Option<&str>, acts:
     }
 }
 
-pub fn attributes_table(ui: &mut egui::Ui, attrs: &[xmlhawk_core::xsd::AttributeDecl]) {
+pub fn attributes_table(ui: &mut egui::Ui, schema: &Schema, attrs: &[xmlhawk_core::xsd::AttributeDecl]) {
     if attrs.is_empty() {
         return;
     }
@@ -432,11 +432,21 @@ pub fn attributes_table(ui: &mut egui::Ui, attrs: &[xmlhawk_core::xsd::Attribute
             ui.end_row();
         }
     });
-    // La documentación de cada atributo, debajo (puede ser larga: listas de códigos).
-    for a in attrs.iter().filter(|a| a.doc.is_some()) {
+    // Valores permitidos y documentación de cada atributo, debajo (pueden ser largos).
+    let assist = xmlhawk_core::assist::Assist::new(schema);
+    for a in attrs {
+        let values = assist.attribute_info(a).values;
+        if values.is_empty() && a.doc.is_none() {
+            continue;
+        }
         ui.add_space(4.0);
         ui.label(RichText::new(&a.name).color(c().syn_attr).strong());
-        ui.label(RichText::new(a.doc.as_deref().unwrap_or_default()).italics().color(c().muted));
+        if !values.is_empty() {
+            ui.label(RichText::new(tr!("Valores: {}", "Values: {}", values_text(&values))).color(c().syn_value));
+        }
+        if let Some(d) = &a.doc {
+            ui.label(RichText::new(d).italics().color(c().muted));
+        }
     }
 }
 
@@ -459,8 +469,25 @@ fn attr_type_label(a: &xmlhawk_core::xsd::AttributeDecl) -> String {
 // ---------------------------------------------------------------------------
 // Maquetación y dibujo del diagrama
 
-/// Un atributo en la caja de atributos: nombre, tipo, obligatorio y documentación.
-type AttrRow = (Arc<Galley>, Arc<Galley>, bool, Option<Arc<Galley>>);
+/// Un atributo en la caja de atributos.
+struct AttrRow {
+    name: Arc<Galley>,
+    ty: Arc<Galley>,
+    required: bool,
+    /// Valores permitidos (enumeración), si los hay.
+    values: Option<Arc<Galley>>,
+    doc: Option<Arc<Galley>>,
+}
+
+/// Valores permitidos para mostrar: `1 | 2 | 3`, con un límite.
+fn values_text(values: &[String]) -> String {
+    const MAX: usize = 12;
+    let mut s = values.iter().take(MAX).map(|v| if v.is_empty() { "\"\"".to_string() } else { v.clone() }).collect::<Vec<_>>().join(" | ");
+    if values.len() > MAX {
+        s.push_str(&tr!(" … (+{} más)", " … (+{} more)", values.len() - MAX));
+    }
+    s
+}
 
 struct Lay {
     block: Vec2,
@@ -472,6 +499,8 @@ struct Lay {
     info_left: Option<Arc<Galley>>,
     info_right: Option<Arc<Galley>>,
     doc: Option<Arc<Galley>>,
+    /// Valores permitidos del elemento (enumeración), bajo su tipo.
+    values: Option<Arc<Galley>>,
     attrs: Vec<AttrRow>,
     attrs_rect_rel: Option<Rect>,
     has_children: bool,
@@ -480,6 +509,8 @@ struct Lay {
 struct Painter<'a> {
     ui: &'a egui::Ui,
     schema: &'a Schema,
+    /// Para saber los valores permitidos de elementos y atributos.
+    assist: &'a xmlhawk_core::assist::Assist<'a>,
     /// Nombre de cada archivo, por `src`.
     files: Vec<&'a str>,
     z: f32,
@@ -494,6 +525,14 @@ impl Painter<'_> {
 
     fn text(&self, s: &str, size: f32, color: Color32) -> Arc<Galley> {
         self.ui.painter().layout_no_wrap(s.to_string(), self.font(size), color)
+    }
+
+    /// Texto normal (no cursiva) que se parte en varias líneas.
+    fn wrapped_plain(&self, s: &str, size: f32, color: Color32, width: f32, max_rows: usize) -> Arc<Galley> {
+        let mut job = egui::text::LayoutJob::simple(s.to_string(), self.font(size), color, width);
+        job.wrap.max_rows = max_rows;
+        job.wrap.break_anywhere = false;
+        self.ui.painter().layout_job(job)
     }
 
     fn wrapped(&self, s: &str, size: f32, color: Color32, width: f32, max_rows: usize) -> Arc<Galley> {
@@ -548,6 +587,17 @@ impl Painter<'_> {
             block.x = block.x.max(w);
             block.y += info_h + 2.0 * z;
         }
+        let values = match &node.kind {
+            DKind::Element { decl } if self.show_types => {
+                let v = self.assist.element_values(decl).values;
+                (!v.is_empty()).then(|| self.wrapped_plain(&values_text(&v), 11.0, c().syn_value, (block.x).max(220.0 * z), 3))
+            }
+            _ => None,
+        };
+        if let Some(g) = &values {
+            block.x = block.x.max(g.size().x);
+            block.y += g.size().y + 2.0 * z;
+        }
         let doc_text = match &node.kind {
             DKind::Element { decl } => self.schema.resolve_element(decl).doc.clone(),
             DKind::ComplexType { ty } => ty.doc.clone(),
@@ -574,15 +624,17 @@ impl Painter<'_> {
                     let required = a.use_ == Use::Required;
                     let n = self.text(&a.name, 12.0, if required { c().syn_attr } else { c().dia_attr_optional });
                     let t = self.text(&attr_type_label(a), 11.0, c().muted);
-                    // Documentación del atributo bajo su nombre (p. ej. una lista de códigos).
+                    // Valores permitidos y documentación bajo el nombre (p. ej. una lista de códigos).
+                    let vals = self.assist.attribute_info(a).values;
+                    let values = (!vals.is_empty()).then(|| self.wrapped_plain(&values_text(&vals), 10.5, c().syn_value, 260.0 * z, 3));
                     let doc = a.doc.as_ref().filter(|_| self.show_docs).map(|d| self.wrapped(d, 10.5, c().dia_doc, 260.0 * z, 16));
                     w = w.max(n.size().x + t.size().x + 30.0 * z);
                     h += n.size().y.max(t.size().y) + 2.0 * z;
-                    if let Some(g) = &doc {
+                    for g in values.iter().chain(doc.iter()) {
                         w = w.max(g.size().x + 26.0 * z);
                         h += g.size().y + 3.0 * z;
                     }
-                    attrs.push((n, t, required, doc));
+                    attrs.push(AttrRow { name: n, ty: t, required, values, doc });
                 }
                 let top = block.y + 4.0 * z;
                 let r = Rect::from_min_size(pos2(0.0, top), vec2(w.max(110.0 * z), h + 4.0 * z));
@@ -623,6 +675,7 @@ impl Painter<'_> {
             info_left,
             info_right,
             doc,
+            values,
             attrs,
             attrs_rect_rel,
             has_children,
@@ -744,6 +797,10 @@ impl Painter<'_> {
         if info_h > 0.0 {
             y += info_h + 2.0 * z;
         }
+        if let Some(g) = &lay.values {
+            p.galley(pos2(box_rect.left(), y), g.clone(), c().syn_value);
+            y += g.size().y + 2.0 * z;
+        }
         if let Some(g) = &lay.doc {
             p.galley(pos2(box_rect.left(), y), g.clone(), c().muted);
         }
@@ -753,14 +810,14 @@ impl Painter<'_> {
             p.rect_stroke(r, 3.0 * z, Stroke::new(1.0, c().dia_attr_stroke), egui::StrokeKind::Inside);
             p.text(pos2(r.left() + 6.0 * z, r.top() + 2.0 * z), egui::Align2::LEFT_TOP, l("atributos", "attributes"), self.font(10.0), c().dia_attr_stroke);
             let mut ay = r.top() + 16.0 * z;
-            for (n, t, required, doc) in &lay.attrs {
-                let mark = if *required { "=" } else { "?" };
+            for row in &lay.attrs {
+                let mark = if row.required { "=" } else { "?" };
                 p.text(pos2(r.left() + 6.0 * z, ay), egui::Align2::LEFT_TOP, mark, self.font(11.0), c().dia_attr_stroke);
-                p.galley(pos2(r.left() + 18.0 * z, ay), n.clone(), c().syn_attr);
-                p.galley(pos2(r.right() - t.size().x - 6.0 * z, ay), t.clone(), c().muted);
-                ay += n.size().y.max(t.size().y) + 2.0 * z;
-                if let Some(g) = doc {
-                    p.galley(pos2(r.left() + 18.0 * z, ay), g.clone(), c().dia_doc);
+                p.galley(pos2(r.left() + 18.0 * z, ay), row.name.clone(), c().syn_attr);
+                p.galley(pos2(r.right() - row.ty.size().x - 6.0 * z, ay), row.ty.clone(), c().muted);
+                ay += row.name.size().y.max(row.ty.size().y) + 2.0 * z;
+                for (g, color) in row.values.iter().map(|g| (g, c().syn_value)).chain(row.doc.iter().map(|g| (g, c().dia_doc))) {
+                    p.galley(pos2(r.left() + 18.0 * z, ay), g.clone(), color);
                     ay += g.size().y + 3.0 * z;
                 }
             }
@@ -894,7 +951,8 @@ fn canvas(ui: &mut egui::Ui, st: &mut SchemaState, tab_id: u64, acts: &mut Vec<A
         }
     }
     let files: Vec<&str> = st.parts.iter().map(|p| p.label.as_str()).collect();
-    let painter = Painter { ui, schema: &st.full, files: files.clone(), z: st.zoom, show_types: st.show_types, show_docs: st.show_docs };
+    let assist = xmlhawk_core::assist::Assist::new(&st.full);
+    let painter = Painter { ui, schema: &st.full, assist: &assist, files: files.clone(), z: st.zoom, show_types: st.show_types, show_docs: st.show_docs };
     let lay = painter.layout(root);
     let margin = 24.0;
     egui::ScrollArea::both()
@@ -924,7 +982,7 @@ fn canvas(ui: &mut egui::Ui, st: &mut SchemaState, tab_id: u64, acts: &mut Vec<A
                 }
                 x += step;
             }
-            let painter = Painter { ui, schema: &st.full, files, z: st.zoom, show_types: st.show_types, show_docs: st.show_docs };
+            let painter = Painter { ui, schema: &st.full, assist: &assist, files, z: st.zoom, show_types: st.show_types, show_docs: st.show_docs };
             let origin = rect.min + vec2(margin, margin);
             let mut path = Vec::new();
             painter.paint(ui, root, &lay, origin, &mut path, st.selected.as_ref(), acts);
@@ -979,7 +1037,7 @@ pub fn selected_info(ui: &mut egui::Ui, st: &SchemaState) -> Option<(u16, NodeId
             let attrs = s.attributes_of(node);
             if !attrs.is_empty() {
                 ui.add_space(6.0);
-                attributes_table(ui, &attrs);
+                attributes_table(ui, s, &attrs);
             }
             if !d.constraints.is_empty() {
                 ui.add_space(6.0);
@@ -1026,7 +1084,7 @@ pub fn selected_info(ui: &mut egui::Ui, st: &SchemaState) -> Option<(u16, NodeId
             if let Some(doc) = &ty.doc {
                 ui.label(RichText::new(doc).italics());
             }
-            attributes_table(ui, &s.attributes_of(node));
+            attributes_table(ui, s, &s.attributes_of(node));
             defined_in(ui, st.part_label(ty.src).filter(|_| ty.src != 0));
             if ui.link(l("Ir a la definición", "Go to definition")).clicked() {
                 jump = Some((ty.src, ty.node));

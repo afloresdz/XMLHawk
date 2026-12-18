@@ -192,6 +192,8 @@ no extra DLLs. Each release is built and started on Windows by
   button above the diagram) to give it the whole window.
 - Annotations of elements, types and attributes are shown under each box, with
   their line breaks (for example a list of codes); hover a box for the full text.
+  Allowed values (enumerations) appear under the type of each element and
+  attribute.
 - Schemas pulled in with `xs:include` and `xs:import` (also `xs:redefine` and
   `xs:override`) are loaded too: their components are listed by file, the
   diagram follows references into them, and *Go to definition* opens the file
