@@ -448,6 +448,9 @@ fn attr_type_label(a: &xmlhawk_core::xsd::AttributeDecl) -> String {
 // ---------------------------------------------------------------------------
 // Maquetación y dibujo del diagrama
 
+/// Un atributo en la caja de atributos: nombre, tipo, obligatorio y documentación.
+type AttrRow = (Arc<Galley>, Arc<Galley>, bool, Option<Arc<Galley>>);
+
 struct Lay {
     block: Vec2,
     box_rel: Rect,
@@ -458,8 +461,7 @@ struct Lay {
     info_left: Option<Arc<Galley>>,
     info_right: Option<Arc<Galley>>,
     doc: Option<Arc<Galley>>,
-    /// Nombre, tipo, obligatorio y documentación de cada atributo.
-    attrs: Vec<(Arc<Galley>, Arc<Galley>, bool, Option<Arc<Galley>>)>,
+    attrs: Vec<AttrRow>,
     attrs_rect_rel: Option<Rect>,
     has_children: bool,
 }
