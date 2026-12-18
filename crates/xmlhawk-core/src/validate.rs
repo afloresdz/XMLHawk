@@ -16,6 +16,7 @@ use crate::i18n::{l, q};
 use crate::tr;
 use crate::xsd::*;
 use regex::Regex;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -107,6 +108,8 @@ struct V<'a> {
     issues: Vec<Issue>,
     regexes: RefCell<HashMap<String, Option<Rc<Regex>>>>,
     content_cache: HashMap<usize, Rc<Option<Particle>>>,
+    /// Atributos declarados (con los heredados) y comodín de cada tipo complejo.
+    attr_cache: HashMap<usize, Rc<AttrInfo>>,
     ids: HashMap<String, NodeId>,
     idrefs: Vec<(String, NodeId, Option<usize>)>,
     reported: HashSet<String>,
@@ -115,6 +118,9 @@ struct V<'a> {
     /// Elementos que declaran restricciones de identidad, en orden del documento.
     identity: Vec<(NodeId, Vec<crate::identity::IdentityConstraint>)>,
 }
+
+/// Atributos declarados de un tipo complejo (con los heredados) y su comodín.
+type AttrInfo = (Vec<AttributeDecl>, Option<Wildcard>);
 
 pub(crate) type SubstMap<'a> = HashMap<(Option<String>, String), Vec<&'a ElementDecl>>;
 
@@ -150,6 +156,7 @@ impl<'a> V<'a> {
             issues: Vec::new(),
             regexes: RefCell::new(HashMap::new()),
             content_cache: HashMap::new(),
+            attr_cache: HashMap::new(),
             ids: HashMap::new(),
             idrefs: Vec::new(),
             reported: HashSet::new(),
@@ -178,8 +185,14 @@ impl<'a> V<'a> {
         self.issues
     }
 
-    fn name_of(&self, el: NodeId) -> String {
-        self.doc.node(el).name.display()
+    /// Nombre del elemento tal y como se escribió (sin copiarlo si no lleva prefijo).
+    fn name_of(&self, el: NodeId) -> Cow<'a, str> {
+        let doc: &'a Document = self.doc;
+        let name = &doc.node(el).name;
+        match &name.prefix {
+            Some(p) if !p.is_empty() => Cow::Owned(format!("{p}:{}", name.local)),
+            _ => Cow::Borrowed(name.local.as_str()),
+        }
     }
 
     fn xsi_attr(&self, el: NodeId, local: &str) -> Option<&'a str> {
@@ -191,14 +204,27 @@ impl<'a> V<'a> {
             .map(|a| a.value.as_str())
     }
 
-    fn text_of(&self, el: NodeId) -> String {
-        self.doc
-            .node(el)
-            .children
-            .iter()
-            .filter(|&&c| self.doc.node(c).kind == NodeKind::Text)
-            .map(|&c| self.doc.node(c).text.as_str())
-            .collect()
+    /// ¿Tiene el elemento texto directo que no sea solo espacio en blanco?
+    fn has_text(&self, el: NodeId) -> bool {
+        let doc: &'a Document = self.doc;
+        doc.node(el).children.iter().map(|&c| doc.node(c)).any(|n| n.kind == NodeKind::Text && !n.text.trim().is_empty())
+    }
+
+    /// Texto directo del elemento (sin copiarlo si es un solo nodo de texto).
+    fn text_of(&self, el: NodeId) -> Cow<'a, str> {
+        let doc: &'a Document = self.doc;
+        let mut texts = doc.node(el).children.iter().map(|&c| doc.node(c)).filter(|n| n.kind == NodeKind::Text);
+        match (texts.next(), texts.next()) {
+            (None, _) => Cow::Borrowed(""),
+            (Some(a), None) => Cow::Borrowed(a.text.as_str()),
+            (Some(a), Some(b)) => {
+                let mut s = String::with_capacity(a.text.len() + b.text.len());
+                s.push_str(&a.text);
+                s.push_str(&b.text);
+                texts.for_each(|n| s.push_str(&n.text));
+                Cow::Owned(s)
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -320,7 +346,7 @@ impl<'a> V<'a> {
             if !decl.nillable {
                 let i = self.attr_index(el, XSI_NS, "nil");
                 self.issue(el, i, tr!("«{name}» no admite xsi:nil (no está declarado como nillable)", "“{name}” does not allow xsi:nil (it is not declared nillable)"));
-            } else if self.doc.element_children(el).next().is_some() || !self.text_of(el).trim().is_empty() {
+            } else if self.doc.element_children(el).next().is_some() || self.has_text(el) {
                 self.issue(el, None, tr!("«{name}» tiene xsi:nil=\"true\" y por tanto debe estar vacío", "“{name}” has xsi:nil=\"true\" and must therefore be empty"));
             }
         }
@@ -364,7 +390,7 @@ impl<'a> V<'a> {
                 if ct.simple_content {
                     return;
                 }
-                if !ct.mixed && !self.text_of(el).trim().is_empty() {
+                if !ct.mixed && self.has_text(el) {
                     let t: String = self.text_of(el).trim().chars().take(30).collect();
                     self.issue(el, None, tr!("«{name}» solo admite elementos; sobra el texto «{t}»", "“{name}” only allows elements; unexpected text “{t}”"));
                 }
@@ -413,7 +439,7 @@ impl<'a> V<'a> {
         let mut text = self.text_of(el);
         if text.is_empty() {
             if let Some(d) = &decl.default {
-                text = d.clone();
+                text = Cow::Owned(d.clone());
             }
         }
         if let Some(f) = &decl.fixed {
@@ -478,10 +504,22 @@ impl<'a> V<'a> {
     }
 
     fn attributes(&mut self, el: NodeId, ct: &ComplexType) {
-        let decls = self.schema.effective_attributes(ct, 0);
-        let wildcard = self.any_attribute(ct, 0);
+        let key = ct as *const ComplexType as usize;
+        let info = match self.attr_cache.get(&key) {
+            Some(info) => info.clone(),
+            None => {
+                let info = Rc::new((self.schema.effective_attributes(ct, 0), self.any_attribute(ct, 0)));
+                self.attr_cache.insert(key, info.clone());
+                info
+            }
+        };
+        let (decls, wildcard) = (&info.0, &info.1);
+        let doc: &'a Document = self.doc;
+        let attrs = &doc.node(el).attributes;
+        if attrs.is_empty() && decls.iter().all(|d| d.use_ != Use::Required) {
+            return;
+        }
         let name = self.name_of(el);
-        let attrs = self.doc.node(el).attributes.clone();
         let decl_local = |d: &AttributeDecl| d.reference.as_ref().map(|r| r.local.clone()).unwrap_or_else(|| d.name.clone());
         for (i, a) in attrs.iter().enumerate() {
             let ans = a.name.ns.as_deref();
@@ -538,7 +576,7 @@ impl<'a> V<'a> {
                 }
             }
         }
-        for d in &decls {
+        for d in decls {
             if d.use_ == Use::Required {
                 let local = decl_local(d);
                 let present = attrs.iter().any(|a| a.name.local == local && a.name.ns.as_deref() == d.ns.as_deref());
@@ -568,20 +606,15 @@ impl<'a> V<'a> {
             .iter()
             .map(|&c| (doc.node(c).name.ns.as_deref(), doc.node(c).name.local.as_str()))
             .collect();
-        let mut sim = Sim {
-            names: &names,
-            schema,
-            subst: &subst,
-            expected: BTreeMap::new(),
-            record: true,
-            max_pos: 0,
-            budget: 200_000,
-            depth: 0,
-        };
+        // Primero sin anotar los nombres esperados (lo habitual es que el
+        // contenido sea válido); si no lo es, se repite anotándolos.
+        let mut sim = Sim::new(&names, schema, &subst);
         let start: BTreeSet<usize> = [0].into_iter().collect();
         let end = sim.step(p, &start);
         let structural_ok = end.contains(&kids.len()) || sim.budget == 0;
         if !structural_ok {
+            let mut sim = Sim { record: true, ..Sim::new(&names, schema, &subst) };
+            sim.step(p, &start);
             let k = sim.max_pos.min(kids.len());
             let expected = sim.expected.get(&k).map(expected_list).unwrap_or_default();
             if k < kids.len() {
@@ -995,7 +1028,8 @@ impl Sim<'_> {
         match p {
             Particle::Element(e) => {
                 let d = self.schema.resolve_element(e);
-                let members = self.subst.get(&(d.ns.clone(), d.name.clone()));
+                // Sin grupos de sustitución (lo habitual) no hace falta buscar.
+                let members = if self.subst.is_empty() { None } else { self.subst.get(&(d.ns.clone(), d.name.clone())) };
                 for &pos in starts {
                     if self.record && pos >= self.max_pos {
                         let set = self.expected.entry(pos).or_default();

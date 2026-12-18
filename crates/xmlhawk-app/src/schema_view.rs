@@ -970,18 +970,22 @@ fn canvas(ui: &mut egui::Ui, st: &mut SchemaState, tab_id: u64, acts: &mut Vec<A
             } else if bg.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
-            // Fondo punteado
+            // Fondo punteado: una sola malla de cuadraditos de 2 px (sin
+            // suavizado): miles de círculos suavizados cuestan mucho a un
+            // rasterizador por software.
             let clip = ui.clip_rect().intersect(rect);
             let step = 20.0;
+            let mut dots = egui::Mesh::default();
             let mut x = rect.left() + ((clip.left() - rect.left()) / step).floor() * step;
             while x < clip.right() {
                 let mut y = rect.top() + ((clip.top() - rect.top()) / step).floor() * step;
                 while y < clip.bottom() {
-                    ui.painter().circle_filled(pos2(x, y), 1.0, c().dia_grid_dot);
+                    dots.add_colored_rect(Rect::from_center_size(pos2(x, y), vec2(2.0, 2.0)), c().dia_grid_dot);
                     y += step;
                 }
                 x += step;
             }
+            ui.painter().add(egui::Shape::mesh(dots));
             let painter = Painter { ui, schema: &st.full, assist: &assist, files, z: st.zoom, show_types: st.show_types, show_docs: st.show_docs };
             let origin = rect.min + vec2(margin, margin);
             let mut path = Vec::new();

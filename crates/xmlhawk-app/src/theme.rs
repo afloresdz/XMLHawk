@@ -334,7 +334,11 @@ fn style_for(style: &mut egui::Style, p: &Palette) {
     style.spacing.interact_size.y = 24.0;
     let v = &mut style.visuals;
     *v = if p.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-    v.panel_fill = p.panel;
+    // Los paneles no pintan fondo: la ventana ya se borra con su color
+    // (`XmlHawkApp::clear_color`). Sin GPU (máquinas virtuales) cada fondo es un
+    // rectángulo del tamaño del panel que el rasterizador por software pinta
+    // píxel a píxel, y con los paneles anidados se repetía hasta tres veces.
+    v.panel_fill = Color32::TRANSPARENT;
     v.window_fill = p.surface;
     v.extreme_bg_color = p.editor_bg;
     v.faint_bg_color = p.faint;

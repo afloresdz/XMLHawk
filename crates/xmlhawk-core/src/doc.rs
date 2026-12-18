@@ -132,7 +132,8 @@ pub struct LineIndex {
 
 impl LineIndex {
     pub fn new(text: &str) -> Self {
-        let mut starts = vec![0];
+        let mut starts = Vec::with_capacity(text.len() / 32 + 1);
+        starts.push(0);
         for (i, b) in text.bytes().enumerate() {
             if b == b'\n' {
                 starts.push(i + 1);
@@ -210,7 +211,8 @@ impl Document {
             }
         };
 
-        let mut doc = Document { nodes: Vec::new(), lines, elements: 0 };
+        // Con el tamaño final reservado, la lista de nodos no se copia al crecer.
+        let mut doc = Document { nodes: Vec::with_capacity(rdoc.descendants().count()), lines, elements: 0 };
         let root = rdoc.root();
         doc.nodes.push(Node::new(NodeKind::Root, None, 0..source.len(), 0));
         for child in root.children() {
@@ -287,6 +289,9 @@ impl Document {
             roxmltree::NodeType::Root => return,
         };
         node.parent = Some(parent);
+        if rnode.has_children() {
+            node.children.reserve_exact(rnode.children().count());
+        }
         self.nodes.push(node);
         self.nodes[parent].children.push(id);
         for child in rnode.children() {

@@ -83,6 +83,15 @@ pub fn encode(text: &str, enc: Encoding) -> Vec<u8> {
     }
 }
 
+/// Libera en otro hilo lo que ocupa mucho (un documento anterior y sus claves:
+/// cientos de miles de cadenas), para que no lo pague el fotograma.
+fn drop_in_background<T: Send + 'static>(value: T) {
+    let spawned = std::thread::Builder::new().name("xmlhawk-free".into()).spawn(move || drop(value));
+    // Si no se puede crear el hilo, `spawn` devuelve el error y el valor ya se
+    // ha liberado con el cierre.
+    let _ = spawned;
+}
+
 /// Columnas de una tabla y la clave de documento con que se calcularon.
 pub type CachedColumns = (u64, std::rc::Rc<Vec<TableCol>>);
 
@@ -345,6 +354,9 @@ pub struct XPathState {
     pub result: Option<Result<Vec<XPathItem>, String>>,
     pub default_ns: Option<String>,
     pub elapsed_ms: f64,
+    /// Documento ya copiado para XPath, con la versión de que se copió: las
+    /// consultas siguientes sobre el mismo texto no repiten la copia.
+    pub prepared: Option<(u64, xmlhawk_core::xpath::Prepared)>,
 }
 
 pub struct DocTab {
@@ -417,7 +429,7 @@ impl DocTab {
             outline: Default::default(),
             schema: None,
             included: None,
-            xpath: XPathState { expr: String::new(), result: None, default_ns: None, elapsed_ms: 0.0 },
+            xpath: XPathState { expr: String::new(), result: None, default_ns: None, elapsed_ms: 0.0, prepared: None },
             validation: None,
             assist_schema: None,
             assist_key: String::new(),
@@ -455,18 +467,23 @@ impl DocTab {
 
     /// Vuelve a analizar el texto y actualiza el modelo, el esquema y las claves.
     pub fn reparse(&mut self) {
+        let t0 = std::time::Instant::now();
         self.reparse_due = None;
         self.version += 1;
         let selected_key = self.selected.and_then(|s| self.keys.get(s).cloned());
-        match Document::parse(&self.source) {
+        let parsed = Document::parse(&self.source);
+        let t_parse = t0.elapsed();
+        let mut garbage = None;
+        match parsed {
             Ok(doc) => {
-                self.keys = stable_keys(&doc);
+                let old_keys = std::mem::replace(&mut self.keys, stable_keys(&doc));
                 self.selected = selected_key.and_then(|k| self.keys.iter().position(|x| *x == k));
                 if self.selected.is_none() {
                     self.selected_attr = None;
                 }
                 self.update_schema(&doc);
-                self.doc = Some(doc);
+                let old_doc = self.doc.replace(doc);
+                garbage = Some((old_doc, old_keys));
                 self.error = None;
                 self.doc_current = true;
             }
@@ -479,7 +496,23 @@ impl DocTab {
         if self.doc_current {
             self.xpath.result = None;
         }
+        self.xpath.prepared = None;
+        let t_model = t0.elapsed();
         self.revalidate();
+        // Después de validar: liberar a la vez que se valida enlentece las dos cosas.
+        if let Some(g) = garbage {
+            drop_in_background(g);
+        }
+        if crate::app::profiling() {
+            let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+            eprintln!(
+                "perf: reanálisis {:.1} ms (análisis {:.1}, claves y esquema {:.1}, validación {:.1})",
+                ms(t0.elapsed()),
+                ms(t_parse),
+                ms(t_model - t_parse),
+                ms(t0.elapsed() - t_model)
+            );
+        }
     }
 
     /// Repite la última validación sobre el documento actual.
@@ -736,26 +769,61 @@ impl DocTab {
 /// Claves estables al estilo XPath con posición en todos los pasos:
 /// `/catalogo[1]/libro[3]/@id`. No dependen de los espacios en blanco.
 pub fn stable_keys(doc: &Document) -> Vec<String> {
-    let mut keys = vec![String::new(); doc.nodes.len()];
-    fn walk(doc: &Document, id: NodeId, prefix: &str, keys: &mut Vec<String>) {
-        let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for &c in &doc.node(id).children {
-            let n = doc.node(c);
-            let step = match n.kind {
-                NodeKind::Element => n.name.display(),
-                NodeKind::Text => "text()".to_string(),
-                NodeKind::Comment => "comment()".to_string(),
-                NodeKind::Pi => "pi()".to_string(),
-                NodeKind::Root => continue,
-            };
-            let k = counts.entry(step.clone()).or_insert(0);
+    use std::fmt::Write;
+    type Step<'d> = (Option<&'d str>, &'d str);
+    /// Cuántos hermanos anteriores llevan cada nombre: lista corta mientras hay
+    /// pocos nombres distintos (lo normal) y tabla hash si hay muchos.
+    #[derive(Default)]
+    struct Counts<'d> {
+        few: Vec<(Step<'d>, usize)>,
+        many: HashMap<Step<'d>, usize>,
+    }
+    impl<'d> Counts<'d> {
+        fn bump(&mut self, step: Step<'d>) -> usize {
+            if self.many.is_empty() {
+                if let Some(e) = self.few.iter_mut().find(|e| e.0 == step) {
+                    e.1 += 1;
+                    return e.1;
+                }
+                if self.few.len() < 32 {
+                    self.few.push((step, 1));
+                    return 1;
+                }
+                self.many.extend(self.few.drain(..));
+            }
+            let k = self.many.entry(step).or_insert(0);
             *k += 1;
-            keys[c] = format!("{prefix}/{step}[{k}]");
-            let p = keys[c].clone();
-            walk(doc, c, &p, keys);
+            *k
         }
     }
-    walk(doc, ROOT, "", &mut keys);
+    fn walk(doc: &Document, id: NodeId, path: &mut String, keys: &mut [String]) {
+        let mut counts = Counts::default();
+        for &c in &doc.node(id).children {
+            let n = doc.node(c);
+            let step: Step = match n.kind {
+                NodeKind::Element => (n.name.prefix.as_deref().filter(|p| !p.is_empty()), n.name.local.as_str()),
+                NodeKind::Text => (None, "text()"),
+                NodeKind::Comment => (None, "comment()"),
+                NodeKind::Pi => (None, "pi()"),
+                NodeKind::Root => continue,
+            };
+            let k = counts.bump(step);
+            // La clave es la ruta: `/catalogo[1]/libro[3]/text()[1]`.
+            let len = path.len();
+            path.push('/');
+            if let Some(p) = step.0 {
+                path.push_str(p);
+                path.push(':');
+            }
+            path.push_str(step.1);
+            let _ = write!(path, "[{k}]");
+            keys[c] = path.clone();
+            walk(doc, c, path, keys);
+            path.truncate(len);
+        }
+    }
+    let mut keys = vec![String::new(); doc.nodes.len()];
+    walk(doc, ROOT, &mut String::new(), &mut keys);
     keys
 }
 
@@ -765,4 +833,27 @@ pub fn schema_issues(main: &Schema, all: &Schema) -> Vec<Issue> {
         .into_iter()
         .map(|i| Issue { message: i.message, node: i.node, attr: None })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stable_keys_are_paths() {
+        let doc = Document::parse("<a xmlns:p='urn:p'><b/>t<b/><!--c--><p:x/><?pi d?></a>").unwrap();
+        let keys = stable_keys(&doc);
+        let mut got: Vec<&str> = keys.iter().map(String::as_str).filter(|k| !k.is_empty()).collect();
+        got.sort_unstable();
+        assert_eq!(got, ["/a[1]", "/a[1]/b[1]", "/a[1]/b[2]", "/a[1]/comment()[1]", "/a[1]/p:x[1]", "/a[1]/pi()[1]", "/a[1]/text()[1]"]);
+    }
+
+    #[test]
+    fn stable_keys_with_many_distinct_names() {
+        let src: String = std::iter::once("<r>".to_string()).chain((0..100).map(|i| format!("<e{i}/><e{i}/>"))).chain(std::iter::once("</r>".to_string())).collect();
+        let doc = Document::parse(&src).unwrap();
+        let keys = stable_keys(&doc);
+        assert!(keys.iter().any(|k| k == "/r[1]/e99[2]"));
+        assert!(keys.iter().any(|k| k == "/r[1]/e0[2]"));
+    }
 }

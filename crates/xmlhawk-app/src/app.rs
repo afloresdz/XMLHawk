@@ -130,6 +130,12 @@ pub struct XmlHawkApp {
 
 /// Cuenta los fotogramas y su tiempo de CPU y lo escribe cada dos segundos
 /// (para medir el rendimiento; se activa con `XMLHAWK_PROFILE=1`).
+/// ¿Se pidió medir el rendimiento (`XMLHAWK_PROFILE`)?
+pub fn profiling() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("XMLHAWK_PROFILE").is_some())
+}
+
 struct Profile {
     since: std::time::Instant,
     frames: u32,
@@ -139,7 +145,7 @@ struct Profile {
 
 impl Profile {
     fn from_env() -> Option<Profile> {
-        std::env::var_os("XMLHAWK_PROFILE").map(|_| Profile { since: std::time::Instant::now(), frames: 0, total: 0.0, max: 0.0 })
+        profiling().then(|| Profile { since: std::time::Instant::now(), frames: 0, total: 0.0, max: 0.0 })
     }
 
     fn frame(&mut self, cpu: Option<f32>) {
@@ -467,12 +473,19 @@ impl XmlHawkApp {
         if expr.is_empty() {
             return;
         }
-        let Some(doc) = tab.current_doc() else {
+        let Some(doc) = tab.doc.as_ref().filter(|_| tab.doc_current) else {
             tab.xpath.result = Some(Err(l("El documento no está bien formado.", "The document is not well-formed.").into()));
             return;
         };
         let start = std::time::Instant::now();
-        match xpath::evaluate(doc, &expr) {
+        if tab.xpath.prepared.as_ref().is_none_or(|(v, _)| *v != tab.version) {
+            tab.xpath.prepared = xpath::Prepared::new(doc).ok().map(|p| (tab.version, p));
+        }
+        let outcome = match tab.xpath.prepared.as_mut() {
+            Some((_, prepared)) => prepared.evaluate(doc, &expr),
+            None => xpath::evaluate(doc, &expr),
+        };
+        match outcome {
             Ok(out) => {
                 tab.xpath.default_ns = out.default_namespace;
                 tab.xpath.result = Some(Ok(out.items));
@@ -2355,6 +2368,11 @@ fn node_info(ui: &mut egui::Ui, tab: &DocTab) {
 }
 
 impl eframe::App for XmlHawkApp {
+    /// La ventana se borra con el color de los paneles, que no pintan su fondo.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        c().panel.to_normalized_gamma_f32()
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if let Some(p) = self.profile.as_mut() {
