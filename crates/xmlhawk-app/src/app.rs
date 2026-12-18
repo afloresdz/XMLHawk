@@ -122,6 +122,10 @@ pub struct XmlHawkApp {
     remote_dialog: bool,
     /// Medición de fotogramas (con `XMLHAWK_PROFILE=1`).
     profile: Option<Profile>,
+    /// Número y comienzo del último fotograma (para limitar los fotogramas por segundo).
+    last_frame: Option<(u64, std::time::Instant)>,
+    /// Lo que se esperó en el último fotograma (no cuenta como trabajo).
+    frame_wait: std::time::Duration,
     /// Sugerencias del panel de ayudantes ya calculadas.
     helper_cache: helpers::Cache,
     /// Ruta XPath de la selección en la barra de estado: (pestaña, versión, nodo).
@@ -213,6 +217,8 @@ impl XmlHawkApp {
             revalidate_after_download: None,
             remote_dialog: false,
             profile: Profile::from_env(),
+            last_frame: None,
+            frame_wait: std::time::Duration::ZERO,
             helper_cache: helpers::Cache::default(),
             status_path: None,
         };
@@ -1674,6 +1680,29 @@ impl XmlHawkApp {
     /// `DocTab::text_changed`). Se hace ya si ha pasado el plazo, si la vista no
     /// es la de texto o si este fotograma trae algo más que escribir (un clic, un
     /// atajo…): así las acciones siempre ven el documento al día.
+    /// Como mucho 60 fotogramas por segundo. Sin sincronía vertical (algunas
+    /// máquinas virtuales, el escritorio remoto) egui pinta tan rápido como
+    /// puede mientras dura una animación o se arrastra algo, y sin GPU cada
+    /// fotograma de más es CPU gastada en rasterizar. Con sincronía vertical
+    /// los fotogramas ya llegan a ese ritmo y no se espera nada.
+    /// Devuelve lo que se ha esperado, o nada si es otra pasada del mismo fotograma.
+    fn frame_limit(&mut self, ctx: &egui::Context) -> Option<std::time::Duration> {
+        const MIN_FRAME: std::time::Duration = std::time::Duration::from_micros(16_000);
+        let nr = ctx.cumulative_frame_nr();
+        let mut waited = std::time::Duration::ZERO;
+        if let Some((last_nr, start)) = self.last_frame {
+            if nr == last_nr {
+                return None;
+            }
+            if let Some(rest) = MIN_FRAME.checked_sub(start.elapsed()) {
+                std::thread::sleep(rest);
+                waited = rest;
+            }
+        }
+        self.last_frame = Some((nr, std::time::Instant::now()));
+        Some(waited)
+    }
+
     fn flush_deferred_reparse(&mut self, ctx: &egui::Context) {
         let Some(t) = self.tabs.get_mut(self.active) else { return };
         let Some(due) = t.reparse_due else { return };
@@ -2375,8 +2404,12 @@ impl eframe::App for XmlHawkApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if let Some(p) = self.profile.as_mut() {
-            p.frame(frame.info().cpu_usage);
+        // `cpu_usage` es lo que tardó el fotograma anterior, con su espera.
+        if let Some(waited_now) = self.frame_limit(&ctx) {
+            let waited_before = std::mem::replace(&mut self.frame_wait, waited_now);
+            if let Some(p) = self.profile.as_mut() {
+                p.frame(frame.info().cpu_usage.map(|t| (t - waited_before.as_secs_f32()).max(0.0)));
+            }
         }
         self.flush_deferred_reparse(&ctx);
         self.shortcuts(&ctx);

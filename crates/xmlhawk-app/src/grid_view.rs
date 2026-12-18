@@ -232,13 +232,43 @@ fn block(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut egui:
     top(ui, |ui| block_inner(ui, id, add));
 }
 
+thread_local! {
+    /// ¿Se está dibujando sobre el fondo de un bloque? Entonces un bloque o una
+    /// tabla anidados no necesitan pintar el suyo, que es del mismo color: sin
+    /// GPU cada fondo se rasteriza píxel a píxel y los bloques anidados
+    /// llegaban a duplicar el coste de pintar la cuadrícula.
+    static ON_BLOCK_BG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Indica, mientras vive, si lo que queda debajo es el fondo de un bloque
+/// (y al soltarse deja el valor anterior).
+struct OnBlockBg(bool);
+
+impl OnBlockBg {
+    fn set(on_block_bg: bool) -> OnBlockBg {
+        OnBlockBg(ON_BLOCK_BG.replace(on_block_bg))
+    }
+}
+
+impl Drop for OnBlockBg {
+    fn drop(&mut self) {
+        ON_BLOCK_BG.set(self.0);
+    }
+}
+
+/// Fondo de un bloque o tabla: transparente si ya está sobre otro bloque.
+fn block_fill() -> Color32 {
+    if ON_BLOCK_BG.get() { Color32::TRANSPARENT } else { c().grid_cell_bg }
+}
+
 fn block_inner(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .stroke(Stroke::new(1.0, c().grid_border))
-        .fill(c().grid_cell_bg)
+        .fill(block_fill())
         .inner_margin(egui::Margin::same(3))
         .corner_radius(2)
         .show(ui, |ui| {
+            let _on_block = OnBlockBg::set(true);
             egui::Grid::new(id)
                 .num_columns(2)
                 .spacing(egui::vec2(10.0, 3.0))
@@ -871,10 +901,12 @@ fn table(ui: &mut egui::Ui, cx: &mut Cx, items: &[NodeId], depth: usize, gkey: &
 
     egui::Frame::new()
         .stroke(Stroke::new(1.0, c().grid_border))
-        .fill(c().grid_cell_bg)
+        .fill(block_fill())
         .inner_margin(egui::Margin::same(2))
         .corner_radius(2)
         .show(ui, |ui| {
+            // Las filas alternas tienen otro fondo: lo anidado pinta el suyo.
+            let _on_rows = OnBlockBg::set(false);
             egui::Grid::new((gkey, "tabla"))
                 .num_columns(cols.len() + 1)
                 .striped(true)
