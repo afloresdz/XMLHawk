@@ -305,7 +305,7 @@ machines and remote desktops, where every pixel is drawn by the CPU:
 Measured with software rendering (Mesa llvmpipe) on a 5,000-entry catalog
 (1.6 MB), compared with version 0.4.1:
 
-| Task | 0.4.1 | Now |
+| Task | 0.4.1 | 0.5.0 |
 | --- | --- | --- |
 | Scrolling the grid of a 500-entry catalog (CPU per frame) | 140 ms | 2 ms |
 | Typing in the text view | 150–700 ms per key, keys were lost | ~9 ms |

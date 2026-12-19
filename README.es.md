@@ -315,7 +315,7 @@ máquinas virtuales y los escritorios remotos, donde la CPU dibuja cada píxel:
 Medido con renderizado por software (Mesa llvmpipe) sobre un catálogo de 5000
 entradas (1,6 MB), frente a la versión 0.4.1:
 
-| Tarea | 0.4.1 | Ahora |
+| Tarea | 0.4.1 | 0.5.0 |
 | --- | --- | --- |
 | Desplazar la cuadrícula de un catálogo de 500 entradas (CPU por fotograma) | 140 ms | 2 ms |
 | Escribir en la vista de texto | 150–700 ms por tecla, se perdían teclas | ~9 ms |
